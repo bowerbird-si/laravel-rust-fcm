@@ -31,7 +31,7 @@ fn main() -> Result<(), laravel_rust_fcm::Error> {
             "fcm_options": { "analytics_label": "analytics" },
         }));
 
-    // What FCM receives: PHP's `FcmMessage::toArray()`, with the two APNs fields the PHP pipeline adds.
+    // PHP's `FcmMessage::toArray()`. What FCM receives adds two APNs fields: `payload(&message)`.
     println!("{}", message.to_json()?);
 
     Ok(())
@@ -45,7 +45,7 @@ The calls, and what they set:
 | `token(token)` | The device the message goes to. A channel sets this for you, from the notifiable's tokens. |
 | `topic(topic)` | The topic the message goes to, such as `news`. |
 | `condition(condition)` | A condition, such as `"'news' in topics && 'sports' in topics"`. |
-| `name(name)` | A name for analytics. |
+| `name(name)` | The message's `name`. FCM documents it as a field of its reply and ignores one it is sent; the label analytics groups by is `fcm_options.analytics_label`. |
 | `notification(Notification)` | What the device shows: `title()`, `body()` and `image()`. |
 | `data(pairs)` | The key-value pairs the app reads. The values are strings. |
 | `custom(object)` | Every other option at once, as a JSON object. |
@@ -53,6 +53,8 @@ The calls, and what they set:
 | `ios(object)` | The Apple options, under `apns`. |
 | `webpush(object)` | The web push options, under `webpush`. |
 | `using_client(name)` | The sender that sends it, when the application has more than one. See [Pick another sender](cookbook.md#pick-another-sender). |
+
+PHP's setters take `null` to empty a field. `clear` does that here: `message.clear(MessageField::Name)`. `Notification::clear(NotificationField::Title)` does the same for a title, a body or an image.
 
 The options of `android()`, `ios()` and `webpush()` are FCM's own fields, as [Google documents them](https://firebase.google.com/docs/reference/fcm/rest/v1/projects.messages). They take a `serde_json::Value`, so a struct of your own goes through `serde_json::to_value`:
 
@@ -106,7 +108,9 @@ A message is checked while the notification is built, so a refusal fails before 
 
 - A value of `data` that is not a string. In Rust it does not compile.
 - A key of `data` that FCM reserves: `from`, `message_type`, and anything starting with `google` or `gcm`, whatever the case.
-- `custom()`, `android()` or `ios()` given something that is not a JSON object.
+- `custom()` given something that is not a JSON object.
+- A section of `apns` that is not an object: `headers`, `payload`, the `aps` inside the payload, or `fcm_options`.
+- What `android()`, `ios()` and `webpush()` were given is written as it stands, as PHP's `custom()` writes it. Give them an object: FCM refuses a message whose `android` or `apns` is not one.
 - A send to a message with neither a token, a topic nor a condition.
 
 ## Without a framework
@@ -140,9 +144,11 @@ async fn multicast(client: &Client<impl laravel_rust_fcm_core::Transport>) {
         .await
         .expect("a report");
 
-    // The tokens to send to again, and the ones FCM does not know.
+    // The tokens to send to again; the ones FCM answered `404` for, by PHP's rule; and the ones FCM
+    // spoke about itself, which are the ones to drop.
     let _valid = report.valid_tokens();
     let _unknown = report.unknown_tokens();
+    let _unusable = report.unusable_tokens();
 }
 ```
 
@@ -153,7 +159,7 @@ A failure FCM reported for one target is in its report, as the PHP SDK keeps it 
 | `400` | `InvalidMessage` | The message is wrong. The message text says which field. |
 | `401`, `403` | `AuthenticationError` | The key, the project, or the permission to send. |
 | `403` with a sender mismatch | `SenderIdMismatch` | The token belongs to another project: drop it. |
-| `404` | `NotFound` | FCM does not know the token: drop it. |
+| `404` | `NotFound` | A token FCM does not know when the reply says `UNREGISTERED`: drop it. Another `404` speaks of something else, a gateway or a wrong project. `is_unusable_token()` tells the two apart. |
 | `429` | `QuotaExceeded` | Wait for `retry_after()`, then send again. |
 | `500` | `ServerError` | Send again later. |
 | `502`, `503` | `ServerUnavailable` | Wait for `retry_after()`, then send again. |

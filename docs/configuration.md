@@ -7,7 +7,7 @@ The `fcm` section holds the key, the other senders and the settings of the reque
 | Variable | Field | What | Default |
 | --- | --- | --- | --- |
 | `FCM_CREDENTIALS` | `credentials` | The service-account key: the path of the JSON file Google gives, or the JSON itself. | none |
-| `FCM_SENDERS` | `senders_setting` | Other senders a message picks by name, as `name=path`, separated by commas. | none |
+| `FCM_SENDERS` | `senders_setting` | Other senders a message picks by name, as `name=path`, separated by commas: a path to a key file, and a name used once. | none |
 | `FCM_ENDPOINT` | `endpoint` | Where the messages are posted. | `https://fcm.googleapis.com/v1/` |
 | `FCM_TOKEN_ENDPOINT` | `token_endpoint` | Where the access token is asked for. | `https://oauth2.googleapis.com/token` |
 | `FCM_TIMEOUT` | `timeout` | How long one request may take, connection and reply, in seconds. | `30` |
@@ -19,7 +19,7 @@ The `fcm` section holds the key, the other senders and the settings of the reque
 
 The key has to be a service-account key: its `type` has to be `service_account`, and it needs `project_id`, `client_email` and `private_key`. The project id is checked against Google's rule before it is put in a URL: six to thirty lowercase letters, digits and hyphens, starting with a letter. A key that is not one stops the application in production, with a message that names the field and never holds a value of the key.
 
-The key is never logged, and never shown by `Debug` or an error. See [Security](security.md).
+The key is never logged, and never shown by `Debug` or an error. Given as a path, the file is read once and its text is not kept; given as JSON, it stays in the configuration for the life of the process, so prefer the path. `Debug` of the section shows what each setting names and nothing of what it holds: `Credentials::Json([not shown])` or the path, the names of the senders, and for each endpoint whether it is Google's. See [Security](security.md).
 
 ## Other senders
 
@@ -30,6 +30,8 @@ FCM_SENDERS=europe=/etc/laravel/europe-service-account.json,staging=/etc/laravel
 ```
 
 The value is split on commas, so an entry names a file and never the JSON of a key. A sender whose key is given in code is added to the section, in `src/app.rs`:
+
+An entry needs a name and a path, and a name is used once: the application does not start otherwise.
 
 ```rust
 use laravel::Application;
@@ -60,6 +62,8 @@ fn local(section: &mut FcmConfig, origin: &str) {
 ```
 
 The value of `FCM_ENDPOINT` keeps its path and gets a last `/` when it has none. The request goes to `{endpoint}projects/{project}/messages:send`.
+
+A request to a loopback address goes out without a proxy the environment names, whichever of the two endpoints is on loopback. It is in clear, and the proxy would read the token it carries. A request to any other address keeps the proxies.
 
 ## Timeouts
 

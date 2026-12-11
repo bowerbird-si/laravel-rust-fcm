@@ -108,14 +108,14 @@ use laravel::notification;
 use crate::notifications::AccountActivated;
 
 async fn activate(user: &User) -> laravel::Result<&'static str> {
-    // Waits until FCM has taken the message for every token.
+    // Waits until FCM has answered for every token. A refusal of a token is an event, not an error.
     notification::to(user).send(AccountActivated).await?;
 
     Ok("Activated")
 }
 
 async fn activate_later(user: &User) -> laravel::Result<()> {
-    // A queue worker sends it, with the retries of the queue.
+    // A queue worker sends it. A refusal of a token is an event there too, which the queue does not retry.
     notification::to(user).queue(AccountActivated).await?;
 
     Ok(())

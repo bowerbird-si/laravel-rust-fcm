@@ -183,6 +183,40 @@ tests = [
 ]
 
 [[ability]]
+id = "message.notification"
+upstream = "FcmMessage::notification(Notification $notification): the notification the device shows"
+status = "covered"
+core = true
+tests = [
+  "crates/laravel-rust-fcm-core/tests/conformance.rs::messages_match_php",
+  "conformance/fixtures/message.json#message:create:notification-only",
+  "conformance/fixtures/message.json#message:notification:set",
+  "conformance/fixtures/message.json#message:notification:replaced",
+]
+
+[[ability]]
+id = "message.nullable-setters"
+upstream = "name(), token(), topic(), condition(), data(), custom(), android() and ios() take null to empty the field"
+status = "covered"
+core = false
+tests = [
+  "crates/laravel-rust-fcm-core/tests/conformance.rs::messages_match_php",
+  "crates/laravel-rust-fcm-core/src/message.rs::a_field_is_emptied_as_a_null_argument_is_in_php",
+  "conformance/fixtures/message.json#message:name:unset",
+]
+
+[[ability]]
+id = "notification.nullable-setters"
+upstream = "title(), body() and image() take null to empty the field"
+status = "covered"
+core = false
+tests = [
+  "crates/laravel-rust-fcm-core/tests/conformance.rs::notifications_match_php",
+  "crates/laravel-rust-fcm-core/src/notification.rs::a_field_is_emptied_as_a_null_argument_is_in_php",
+  "conformance/fixtures/notification.json#notification:title:unset",
+]
+
+[[ability]]
 id = "message.properties"
 upstream = "The public properties $name to $client, read and written directly"
 status = "diverged"
@@ -283,8 +317,9 @@ tests = [
 [[ability]]
 id = "channel.construct"
 upstream = "new FcmChannel(Dispatcher $events, Messaging $client)"
-status = "covered"
+status = "diverged"
 core = false
+reason = "The framework makes the channel and gives it the event dispatcher and the senders: nothing is constructed by hand. `FcmServiceProvider` is what registers it."
 tests = [
   "crates/laravel-rust-fcm/tests/cookbook.rs::a_notification_reaches_fcm_with_the_token_the_user_gives",
   "crates/laravel-rust-fcm/tests/provider.rs::a_key_given_as_a_file_is_read_from_the_file",
@@ -387,8 +422,9 @@ tests = [
 [[ability]]
 id = "topic-channel.construct"
 upstream = "new FcmTopicChannel(Dispatcher $events, Messaging $client)"
-status = "covered"
+status = "diverged"
 core = false
+reason = "The framework makes the channel and gives it the event dispatcher and the senders: nothing is constructed by hand. `FcmServiceProvider` is what registers it."
 tests = [
   "crates/laravel-rust-fcm/tests/conformance.rs::the_topic_channel_matches_php",
 ]
@@ -405,6 +441,17 @@ tests = [
   "conformance/fixtures/topic-channel.json#topic-channel:send:message-topic",
   "conformance/fixtures/topic-channel.json#topic-channel:send:anonymous-route-overrides-message-topic",
   "conformance/fixtures/topic-channel.json#topic-channel:send:model-route-method-ignored",
+]
+
+[[ability]]
+id = "topic-channel.send.route-wins"
+upstream = "$message->topic($topic), then send(): an option of the message that names a condition or a token is sent to, as the SDK picks a condition, then a token, before a topic"
+status = "diverged"
+core = false
+reason = "The topic a notifiable is routed to is the only target: `to_topic` leaves `token` and `condition` out of the message. In PHP a producer of message options could send elsewhere in the project."
+tests = [
+  "crates/laravel-rust-fcm-core/tests/client.rs::a_topic_send_goes_to_that_topic_whatever_the_message_names",
+  "crates/laravel-rust-fcm/tests/safety.rs::the_topic_a_notifiable_is_routed_to_wins_over_the_message",
 ]
 
 [[ability]]
@@ -462,6 +509,15 @@ tests = [
   "conformance/fixtures/wire.json#wire:send:alert",
   "conformance/fixtures/wire.json#wire:send:no-target",
   "conformance/fixtures/wire.json#wire:send:validate-only",
+]
+
+[[ability]]
+id = "client.send-all"
+upstream = "Messaging::sendAll($messages): each message to its own target, one request each, one report each"
+status = "covered"
+core = false
+tests = [
+  "crates/laravel-rust-fcm-core/tests/client.rs::send_all_sends_each_message_to_its_own_target",
 ]
 
 [[ability]]
@@ -557,6 +613,17 @@ tests = [
 ]
 
 [[ability]]
+id = "client.replies.redirect"
+upstream = "A 3xx reply with a JSON body: the fulfilled handler takes it for a success"
+status = "diverged"
+core = false
+reason = "Only a 2xx says FCM took the message. A 3xx is a failure, `MessagingError`: the transport follows no redirect, so nothing was delivered."
+tests = [
+  "crates/laravel-rust-fcm-core/tests/client.rs::a_redirect_is_not_a_success_and_a_reply_past_the_cap_is_not_quoted",
+  "crates/laravel-rust-fcm-core/src/client.rs::a_reply_is_read_and_a_failure_is_made_from_its_own",
+]
+
+[[ability]]
 id = "client.auth"
 upstream = "The service account's access token, cached by Google\\Auth\\FetchAuthTokenCache"
 status = "covered"
@@ -568,6 +635,29 @@ tests = [
   "crates/laravel-rust-fcm/tests/provider.rs::one_token_is_asked_for_and_kept_while_it_lasts",
   "conformance/fixtures/token.json#token:request",
   "conformance/fixtures/token.json#token:error-reply",
+]
+
+[[ability]]
+id = "client.auth.refused-token"
+upstream = "FCM's 401: the report says AuthenticationError, and the cached token is kept"
+status = "diverged"
+core = false
+reason = "The token FCM refused is forgotten and asked for again, and the request that got the refusal goes once more with the next token: one that expired early costs one request, and not the life of the sender. A token is also kept for at most a day, and only when a request can carry it."
+tests = [
+  "crates/laravel-rust-fcm-core/tests/client.rs::a_token_fcm_refuses_is_forgotten_and_the_request_goes_once_more_with_the_next",
+  "crates/laravel-rust-fcm-core/tests/client.rs::a_token_is_taken_only_when_a_request_can_carry_it",
+  "crates/laravel-rust-fcm/tests/safety.rs::a_refused_token_costs_one_request_and_not_the_sender",
+  "conformance/fixtures/errors.json#errors:send:401",
+]
+
+[[ability]]
+id = "client.auth.refresh-margin"
+upstream = "FetchAuthTokenCache asks again ten seconds before the cached token expires"
+status = "diverged"
+core = false
+reason = "The port asks again a minute before, for the clocks of two machines that do not quite agree."
+tests = [
+  "crates/laravel-rust-fcm-core/src/token.rs::a_token_is_kept_until_it_is_nearly_expired",
 ]
 
 [[ability]]

@@ -32,7 +32,7 @@ A fake takes every message. To test what your code does with a token FCM refuses
 ```rust
 use laravel::event;
 use laravel::notification;
-use laravel_rust_fcm::{Failure, NotificationFailed, testing};
+use laravel_rust_fcm::{NotificationFailed, testing::{self, Failure}};
 
 async fn a_signed_out_user_is_forgotten(user: &User) -> laravel::Result<()> {
     let fake = testing::fake().await?;
@@ -52,13 +52,13 @@ The failures a fake can answer with:
 
 | `Failure` | What FCM said |
 | --- | --- |
-| `NotFound` | It does not know the token. |
+| `NotFound` | It does not know the token: the app was unregistered, it says with `404` and `UNREGISTERED`. `is_unusable_token()` holds. |
 | `InvalidToken` | The token is not a valid one. |
 | `SenderIdMismatch` | The token belongs to another project. |
 | `QuotaExceeded` | The quota is used up; wait half a minute. |
 | `Unavailable` | FCM is unavailable; wait two minutes. |
 
-`fail_topic` does the same for a topic.
+`fail_topic` does the same for a topic. A failure scripted for a device token holds for that token only, and one scripted for a topic for that topic.
 
 ## Read what was sent
 

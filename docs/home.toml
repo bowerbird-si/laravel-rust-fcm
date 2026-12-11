@@ -12,7 +12,7 @@ text = "FcmChannel sends to a notifiable's device tokens and FcmTopicChannel to 
 
 [[feature]]
 title = "Every refused token reported"
-text = "A token FCM refuses does not fail the send. It dispatches a NotificationFailed event that says whether the token is unknown, invalid, or from another project."
+text = "A token FCM refuses does not fail the send. It dispatches a NotificationFailed event that says whether the token is not registered any more, invalid, or from another project."
 
 [[feature]]
 title = "Talks to FCM itself"
@@ -40,4 +40,4 @@ code = "notification::to(&Topic::new(\"news\")).send(BlogCreated).await?;"
 
 [[example]]
 title = "Drop the tokens FCM does not know"
-code = "#[listener]\nasync fn forget_expired_tokens(event: Event<NotificationFailed>) -> laravel::Result<()> {\n    if let Some(token) = event.token()\n        && event.is_unknown_token()\n    {\n        // Delete the device that has this token.\n    }\n\n    Ok(())\n}"
+code = "#[listener]\nasync fn forget_expired_tokens(event: Event<NotificationFailed>) -> laravel::Result<()> {\n    if let Some(token) = event.token()\n        && event.is_unusable_token()\n    {\n        // Delete the device that has this token.\n    }\n\n    Ok(())\n}"
