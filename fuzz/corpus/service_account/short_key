@@ -1,0 +1,1 @@
+{"type": "service_account", "project_id": "conformance-synthetic-project", "private_key_id": "0123456789abcdef0123456789abcdef01234567", "private_key": "-----BEGIN PRIVATE KEY-----\nMIIEvA\n-----END PRIVATE KEY-----", "client_email": "fcm-conformance@conformance-synthetic-project.iam.gserviceaccount.com"}
