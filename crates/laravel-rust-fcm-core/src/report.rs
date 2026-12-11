@@ -118,6 +118,8 @@ pub struct SendError {
     retry_after: Option<Duration>,
     /// Read from FCM's reply as it arrived, before anything is left out of the diagnostic.
     unregistered: bool,
+    /// Whether the message as it arrived calls the token invalid: the words are read then, and once.
+    invalid_token: bool,
 }
 
 /// How FCM types the detail of an error that names a reason.
@@ -128,9 +130,11 @@ impl SendError {
     /// the other classes.
     #[must_use]
     pub fn new(kind: SendErrorKind, message: impl Into<String>) -> Self {
+        let message = message.into();
         Self {
             kind,
-            message: message.into(),
+            invalid_token: target_was_invalid(&message),
+            message,
             errors: Value::Array(Vec::new()),
             retry_after: None,
             unregistered: false,
@@ -174,9 +178,12 @@ impl SendError {
 
     /// Whether FCM called the token invalid, which it says in words. PHP:
     /// `SendReport::messageTargetWasInvalid()`, which matches `((not.+valid)|invalid).+token` on the message.
+    ///
+    /// The words are read as the message arrived: a token that spells part of them cannot change the
+    /// answer when it is left out.
     #[must_use]
     pub fn is_invalid_token(&self) -> bool {
-        target_was_invalid(&self.message)
+        self.invalid_token
     }
 
     /// Whether FCM refused the message itself, whatever the target. PHP: `SendReport::messageWasInvalid()`.
@@ -715,6 +722,18 @@ mod tests {
             kept.message(),
             r#"{"error": {"code": 400, "message": {"nested": true}}}"#
         );
+    }
+
+    #[test]
+    fn the_words_that_call_a_token_invalid_are_read_as_the_message_arrived() {
+        // A token that spells part of them cannot change the answer when it is left out.
+        let mut failure = SendError::new(SendErrorKind::InvalidMessage, "invalid registration token");
+        assert!(failure.is_invalid_token());
+
+        failure.without(&["invalid"]);
+
+        assert!(failure.is_invalid_token());
+        assert_eq!(failure.message(), "[not shown] registration token");
     }
 
 }
