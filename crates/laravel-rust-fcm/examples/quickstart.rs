@@ -24,7 +24,7 @@ fn main() -> Result<(), laravel_rust_fcm::Error> {
             "fcm_options": { "analytics_label": "analytics" },
         }));
 
-    // What FCM receives: PHP's `FcmMessage::toArray()`, with the two APNs fields the PHP pipeline adds.
+    // PHP's `FcmMessage::toArray()`. What FCM receives adds two APNs fields: `payload(&message)`.
     println!("{}", message.to_json()?);
 
     Ok(())

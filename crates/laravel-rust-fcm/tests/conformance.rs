@@ -140,6 +140,19 @@ fn assert_channel(
     }
     let calls = output["calls"].as_object().expect("the double's calls");
     for (client, project) in PROJECTS {
+        // PHP's channel hands the client `TOKENS_PER_REQUEST` tokens at a time. 501 tokens make two
+        // calls, and the double's record of the first says how many that is.
+        let chunks: &[Value] = calls
+            .get(client)
+            .and_then(Value::as_array)
+            .map_or(&[], Vec::as_slice);
+        if chunks.len() > 1 {
+            let first = &chunks[0]["tokens"];
+            let size = first
+                .as_array()
+                .map_or_else(|| count(&first["count"]), |list| list.len());
+            assert_eq!(laravel_rust_fcm::TOKENS_PER_REQUEST, size, "{id}: a chunk");
+        }
         let theirs = tokens_of(calls.get(client).unwrap_or(&Value::Null));
         let mine: Vec<&Request> = requests
             .iter()

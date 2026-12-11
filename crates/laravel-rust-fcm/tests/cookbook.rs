@@ -157,7 +157,8 @@ async fn a_token_fcm_does_not_know_dispatches_an_event_and_the_send_succeeds() {
         .await
         .answers_for(
             "expired-token",
-            Step::json(404, json!({ "error": { "code": 404, "message": "Requested entity was not found.", "status": "NOT_FOUND" } })),
+            // As FCM answers for an app that was unregistered.
+            Step::json(404, json!({ "error": { "code": 404, "message": "Requested entity was not found.", "status": "NOT_FOUND", "details": [{ "errorCode": "UNREGISTERED" }] } })),
         );
     let application = app(&server, &[]);
     application
@@ -175,6 +176,7 @@ async fn a_token_fcm_does_not_know_dispatches_an_event_and_the_send_succeeds() {
             assert_eq!(event.channel, FcmChannel::NAME);
             assert_eq!(event.token(), Some("expired-token"));
             assert!(event.is_unknown_token());
+            assert!(event.is_unusable_token(), "the listener drops it on this");
             assert_eq!(
                 event.error().map(|error| error.kind()),
                 Some(laravel_rust_fcm::SendErrorKind::NotFound)
@@ -326,7 +328,7 @@ async fn code_sends_to_many_tokens_and_reads_the_report() {
         .await
         .answers_for(
             "expired-token",
-            Step::json(404, json!({ "error": { "code": 404, "message": "Requested entity was not found.", "status": "NOT_FOUND" } })),
+            Step::json(404, json!({ "error": { "code": 404, "message": "Requested entity was not found.", "status": "NOT_FOUND", "details": [{ "errorCode": "UNREGISTERED" }] } })),
         );
     let application = app(&server, &[]);
     application
@@ -343,9 +345,10 @@ async fn code_sends_to_many_tokens_and_reads_the_report() {
 
             assert_eq!(report.valid_tokens(), ["a-device-token"]);
             assert_eq!(report.unknown_tokens(), ["expired-token"]);
-            for failure in report.failures() {
+            // The tokens to drop: the ones FCM said are not registered, or belong to another project.
+            for token in report.unusable_tokens() {
                 // Delete the device that has this token.
-                assert_eq!(failure.target().value(), "expired-token");
+                assert_eq!(token, "expired-token");
             }
         })
         .await;
