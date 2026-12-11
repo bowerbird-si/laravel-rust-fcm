@@ -45,7 +45,7 @@ mod report;
 mod token;
 mod transport;
 
-pub use client::{Client, Endpoints};
+pub use client::{Client, Endpoints, is_loopback_endpoint, payload, target_of, to_token, validate};
 pub use credentials::ServiceAccount;
 pub use error::Error;
 pub use message::FcmMessage;

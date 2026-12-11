@@ -1,0 +1,232 @@
+//! The `fcm` configuration section. PHP: `kreait/laravel-firebase`'s `firebase.projects.*`, which the
+//! package itself never reads: it gets its client from the container.
+
+use std::fmt;
+use std::path::PathBuf;
+
+use laravel::config::{Env, Section};
+use laravel::time::ExactDuration;
+use laravel_rust_fcm_core::{Endpoints, FCM_ENDPOINT, ServiceAccount, TOKEN_ENDPOINT};
+
+/// The variable the default sender's credentials come from.
+const CREDENTIALS_VARIABLE: &str = "FCM_CREDENTIALS";
+
+/// The variable the other senders come from.
+const SENDERS_VARIABLE: &str = "FCM_SENDERS";
+
+/// The variable FCM's address comes from.
+const ENDPOINT_VARIABLE: &str = "FCM_ENDPOINT";
+
+/// The variable the token endpoint's address comes from.
+const TOKEN_VARIABLE: &str = "FCM_TOKEN_ENDPOINT";
+
+/// A service-account key: the file Google gave, or its JSON. PHP: `FIREBASE_CREDENTIALS`, which
+/// `kreait/laravel-firebase` reads as a path or as the JSON itself.
+///
+/// The key is a secret. [`Debug`](fmt::Debug) shows a path, and never the JSON.
+#[derive(Clone, Default)]
+#[non_exhaustive]
+pub enum Credentials {
+    /// No key.
+    #[default]
+    Missing,
+    /// The key file at this path.
+    File(PathBuf),
+    /// The key's JSON.
+    Json(String),
+}
+
+impl fmt::Debug for Credentials {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Missing => f.write_str("Credentials::Missing"),
+            Self::File(path) => write!(f, "Credentials::File({})", path.display()),
+            Self::Json(_) => f.write_str("Credentials::Json([not shown])"),
+        }
+    }
+}
+
+impl Credentials {
+    /// The key file at this path.
+    #[must_use]
+    pub fn file(path: impl Into<PathBuf>) -> Self {
+        Self::File(path.into())
+    }
+
+    /// The key's JSON.
+    #[must_use]
+    pub fn json(json: impl Into<String>) -> Self {
+        Self::Json(json.into())
+    }
+
+    /// Whether a key is given.
+    #[must_use]
+    pub fn is_set(&self) -> bool {
+        !matches!(self, Self::Missing)
+    }
+
+    /// The service account of the key.
+    ///
+    /// # Errors
+    ///
+    /// [`ConfigError`] when the file cannot be read or the key is not a service-account key. The message
+    /// names the field that is wrong, and never holds a value of the key.
+    pub fn read(&self) -> Result<ServiceAccount, ConfigError> {
+        match self {
+            Self::Missing => Err(ConfigError(format!("{CREDENTIALS_VARIABLE} is not set"))),
+            Self::File(path) => {
+                ServiceAccount::from_file(path).map_err(|error| ConfigError(error.to_string()))
+            }
+            Self::Json(json) => {
+                ServiceAccount::from_json(json).map_err(|error| ConfigError(error.to_string()))
+            }
+        }
+    }
+}
+
+/// Reads the credentials without ever failing to parse: the framework's typed reader reports a value it
+/// cannot parse by printing it, and the value here is the key itself.
+fn read_credentials(env: &Env) -> Option<Credentials> {
+    let text: String = env.get(CREDENTIALS_VARIABLE)?;
+    let path = PathBuf::from(&text);
+    Some(if path.is_file() {
+        Credentials::File(path)
+    } else {
+        Credentials::Json(text)
+    })
+}
+
+/// A sender besides the default one, with a name a message picks with `FcmMessage::using_client()`. PHP:
+/// `firebase.projects.<name>.credentials`, and a `Messaging` of that project.
+#[derive(Debug, Clone)]
+pub struct Sender {
+    /// The name.
+    pub name: String,
+    /// The key it sends with.
+    pub credentials: Credentials,
+}
+
+/// The package's settings, read from the environment.
+///
+/// ```
+/// use laravel::Application;
+/// use laravel_rust_fcm::FcmConfig;
+///
+/// let _builder = Application::configure().with_config(|config, _env| {
+///     config.section_mut::<FcmConfig>().timeout = std::time::Duration::from_secs(2).into();
+/// });
+/// ```
+#[derive(Debug, Clone, Section)]
+#[non_exhaustive]
+pub struct FcmConfig {
+    /// The key of the default sender (`FCM_CREDENTIALS`): a service-account key file, or its JSON. It is
+    /// not shown by `Debug`.
+    #[env(with = read_credentials)]
+    pub credentials: Credentials,
+    /// The other senders (`FCM_SENDERS`), as `name=path`, separated by commas. A path, because the list is
+    /// split on commas and a key's JSON has some of its own. A sender whose key is given in code goes in
+    /// [`senders`](Self::senders) instead.
+    #[env("FCM_SENDERS", separator = ",", default = Vec::new())]
+    pub senders_setting: Vec<String>,
+    /// The other senders whose key was given in code, with [`sender`](Self::sender).
+    pub senders: Vec<Sender>,
+    /// Where the messages are posted (`FCM_ENDPOINT`). The default is FCM's API. It has to be `https`,
+    /// or `http` on a loopback address, so a local test server can stand in for FCM.
+    #[env("FCM_ENDPOINT", default = FCM_ENDPOINT.to_owned())]
+    pub endpoint: String,
+    /// Where the access token is asked for (`FCM_TOKEN_ENDPOINT`). The default is Google's. The same
+    /// rule as for the endpoint applies.
+    #[env("FCM_TOKEN_ENDPOINT", default = TOKEN_ENDPOINT.to_owned())]
+    pub token_endpoint: String,
+    /// How long one request may take, connection and reply (`FCM_TIMEOUT`). The default is 30 seconds.
+    #[env("FCM_TIMEOUT", seconds, default = 30)]
+    pub timeout: ExactDuration,
+    /// How long connecting may take (`FCM_CONNECT_TIMEOUT`). The default is 10 seconds.
+    #[env("FCM_CONNECT_TIMEOUT", seconds, default = 10)]
+    pub connect_timeout: ExactDuration,
+}
+
+impl FcmConfig {
+    /// Adds a sender a message picks by name. PHP: another project in `firebase.projects`.
+    pub fn sender(&mut self, name: impl Into<String>, credentials: Credentials) -> &mut Self {
+        self.senders.push(Sender {
+            name: name.into(),
+            credentials,
+        });
+        self
+    }
+
+    /// Every other sender: the ones from `FCM_SENDERS`, then the ones added with [`sender`](Self::sender).
+    /// An entry of `FCM_SENDERS` that is not `name=path` is left out, and [`validate`](Self::validate)
+    /// refuses it.
+    #[must_use]
+    pub fn other_senders(&self) -> Vec<Sender> {
+        let mut senders: Vec<Sender> = self
+            .senders_setting
+            .iter()
+            .filter_map(|entry| {
+                entry.split_once('=').map(|(name, path)| Sender {
+                    name: name.trim().to_owned(),
+                    credentials: Credentials::file(path.trim()),
+                })
+            })
+            .collect();
+        senders.extend(self.senders.iter().cloned());
+
+        senders
+    }
+
+    /// The endpoints, checked.
+    ///
+    /// # Errors
+    ///
+    /// [`ConfigError`] when one of them is not an address the client may post a secret to.
+    pub fn endpoints(&self) -> Result<Endpoints, ConfigError> {
+        let refused = |variable: &str| {
+            ConfigError(format!(
+                "`{variable}` has to be an https address, or `http` on a loopback address written as one"
+            ))
+        };
+        Endpoints::new()
+            .with_fcm(&self.endpoint)
+            .map_err(|_| refused(ENDPOINT_VARIABLE))?
+            .with_token(&self.token_endpoint)
+            .map_err(|_| refused(TOKEN_VARIABLE))
+    }
+
+    /// Checks the settings: both endpoints are `https`, or `http` on a loopback address, and both timeouts
+    /// are above zero.
+    ///
+    /// # Errors
+    ///
+    /// [`ConfigError`] naming the setting that is wrong. It never holds a key.
+    pub fn validate(&self) -> Result<(), ConfigError> {
+        self.endpoints()?;
+        if self.timeout.is_zero() || self.connect_timeout.is_zero() {
+            return Err(ConfigError(
+                "fcm.timeout and fcm.connect_timeout have to be above zero".to_owned(),
+            ));
+        }
+        for entry in &self.senders_setting {
+            let name = entry.split_once('=').map_or("", |(name, _)| name).trim();
+            if name.is_empty() || !entry.contains('=') {
+                return Err(ConfigError::new(format!(
+                    "{SENDERS_VARIABLE} entries have to be `name=path` to a service-account key file"
+                )));
+            }
+        }
+
+        Ok(())
+    }
+}
+
+/// A setting that is wrong, or a sender that could not be made. The message never holds a key.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error("{0}")]
+pub struct ConfigError(String);
+
+impl ConfigError {
+    pub(crate) fn new(message: impl Into<String>) -> Self {
+        Self(message.into())
+    }
+}

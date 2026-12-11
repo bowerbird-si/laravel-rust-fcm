@@ -86,19 +86,28 @@ impl Endpoints {
     }
 }
 
-/// `https` anywhere, or `http` on a loopback address written as an address. A name is not enough:
-/// `localhost` is resolved by the system, and a wrong resolution would send the secret somewhere else.
+/// Whether an endpoint is `http` on a loopback IP address written as an address: `127.0.0.1` or `::1`.
+/// Only a local server standing in for FCM uses it. A name is not enough: `localhost` is resolved by the
+/// system, and a wrong resolution would send the secret somewhere else.
+#[must_use]
+pub fn is_loopback_endpoint(endpoint: &str) -> bool {
+    url::Url::parse(endpoint).is_ok_and(|url| {
+        url.scheme() == "http"
+            && match url.host() {
+                Some(Host::Domain(_)) | None => false,
+                Some(Host::Ipv4(ip)) => ip.is_loopback(),
+                Some(Host::Ipv6(ip)) => ip.is_loopback(),
+            }
+    })
+}
+
+/// `https` anywhere, or `http` on a loopback address written as an address.
 fn check(endpoint: &str) -> Result<String, Error> {
     let invalid = || Error::InvalidEndpoint(endpoint.to_owned());
     let Ok(url) = Url::parse(endpoint) else {
         return Err(invalid());
     };
-    let loopback = url.scheme() == "http"
-        && match url.host() {
-            Some(Host::Domain(_)) | None => false,
-            Some(Host::Ipv4(ip)) => ip.is_loopback(),
-            Some(Host::Ipv6(ip)) => ip.is_loopback(),
-        };
+    let loopback = is_loopback_endpoint(endpoint);
     // No user or password in the address, and nothing after the path: both would be sent along.
     if url.host_str().is_none()
         || !url.username().is_empty()
@@ -265,12 +274,7 @@ impl<T: Transport> Client<T> {
         for round in tokens.chunks(TOKENS_PER_REQUEST) {
             let requests = round
                 .iter()
-                .map(|token| {
-                    let mut payload = with_target(&message, token);
-                    processors(&mut payload)?;
-
-                    Ok((payload, MessageTarget::token(token)))
-                })
+                .map(|token| Ok((to_token(&message, token)?, MessageTarget::token(token))))
                 .collect::<Result<Vec<_>, Error>>()?;
             reports.extend(self.deliver(&requests, false, self.now()).await?);
         }
@@ -288,7 +292,7 @@ impl<T: Transport> Client<T> {
         let requests = messages
             .iter()
             .map(|message| {
-                let payload = prepare(message)?;
+                let payload = payload(message)?;
                 let target = target_of(&payload);
 
                 Ok((payload, target))
@@ -323,7 +327,7 @@ impl<T: Transport> Client<T> {
     }
 
     async fn send_or_validate(&self, message: &FcmMessage, validate_only: bool) -> Result<Value, Error> {
-        let payload = prepare(message)?;
+        let payload = payload(message)?;
         let target = target_of(&payload);
         if target.kind() == TargetKind::Unknown {
             return Err(Error::MissingTarget);
@@ -429,8 +433,47 @@ impl<T: Transport> Client<T> {
     }
 }
 
+/// Checks a message the way the PHP pipeline refuses one, before anything is sent: `custom()` is an
+/// object, the sections of `apns` are objects, every value of `data` is a string, and no key of `data` is
+/// reserved.
+///
+/// In PHP the same message is an exception out of the channel's `send()`. The channels of
+/// `laravel-rust-fcm` run this check while the notification is built, so it fails before anything is
+/// queued or sent.
+///
+/// # Errors
+///
+/// [`Error::NotAnObject`], [`Error::NotAStringMap`], [`Error::ReservedDataKey`] or
+/// [`Error::ReservedDataPrefix`], naming what is wrong.
+pub fn validate(message: &FcmMessage) -> Result<(), Error> {
+    payload(message).map(|_| ())
+}
+
+/// The message as FCM receives it: [`FcmMessage::to_value`], then the two APNs changes of the PHP
+/// pipeline. It is what goes on the wire under `message`. PHP: `Messaging::makeMessage()`.
+///
+/// # Errors
+///
+/// What [`validate`](validate) returns.
+pub fn payload(message: &FcmMessage) -> Result<Value, Error> {
+    prepare(message)
+}
+
+/// A message with every target left out and this device token as the only one, at the end, then
+/// prepared. It is what a multicast sends for the token. PHP: `Messaging::withChangedTarget()`, then
+/// `Messaging::makeMessage()`.
+///
+/// # Errors
+///
+/// What [`payload`](payload) returns.
+pub fn to_token(message: &Value, token: &str) -> Result<Value, Error> {
+    let mut payload = with_target(message, token);
+    processors(&mut payload)?;
+
+    Ok(payload)
+}
+
 /// The message as FCM receives it: [`FcmMessage::to_value`], then the two APNs changes of the PHP pipeline.
-/// PHP: `Messaging::makeMessage()`.
 fn prepare(message: &FcmMessage) -> Result<Value, Error> {
     let mut payload = message.to_value()?;
     processors(&mut payload)?;
@@ -465,9 +508,10 @@ fn with_target(message: &Value, token: &str) -> Value {
     Value::Object(fields)
 }
 
-/// Where a prepared message goes: its `condition`, else its `token`, else its `topic`, else nowhere. PHP:
-/// `Messaging::getTarget()`.
-fn target_of(payload: &Value) -> MessageTarget {
+/// Where a message goes: its `condition`, else its `token`, else its `topic`, and nowhere
+/// ([`TargetKind::Unknown`]) when it names none of them. PHP: `Messaging::getTarget()`.
+#[must_use]
+pub fn target_of(payload: &Value) -> MessageTarget {
     let named = |name: &str, kind| match payload.get(name) {
         Some(Value::String(text)) if !text.is_empty() => Some(MessageTarget::new(kind, text.clone())),
         _ => None,

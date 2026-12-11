@@ -3,7 +3,7 @@ name = "laravel-rust-fcm"
 description = "Rust port of laravel-notification-channels/fcm: Firebase Cloud Messaging push notifications, with a message builder and two notification channels that send through FCM HTTP v1 and report failed tokens. Community package, not affiliated with Laravel."
 documentation = "https://docs.rs/laravel-rust-fcm"
 readme = "README.md"
-keywords = ["laravel", "fcm", "laravel-notification"]
+keywords = ["laravel", "fcm", "firebase", "push-notifications", "laravel-notification"]
 categories = ["web-programming"]
 include = ["src/**", "examples/**", "README.md", "LICENSE", "NOTICE", "Cargo.toml"]
 version.workspace = true
@@ -15,6 +15,18 @@ homepage.workspace = true
 authors.workspace = true
 
 [dependencies]
+laravel-rust = { workspace = true }
+laravel-rust-fcm-core = { path = "../laravel-rust-fcm-core", version = "0.1.0" }
+rustls = "0.23"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+tracing = "0.1"
+
+[dev-dependencies]
+axum = "0.8"
+futures-util = { version = "0.3", default-features = false, features = ["std"] }
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "net", "io-util"] }
 
 [lints]
 workspace = true

@@ -118,7 +118,10 @@ pub struct SendError {
 }
 
 impl SendError {
-    pub(crate) fn new(kind: SendErrorKind, message: impl Into<String>) -> Self {
+    /// A failure of this kind, with this message and nothing else. PHP: `new NotFound($message)`, and
+    /// the other classes.
+    #[must_use]
+    pub fn new(kind: SendErrorKind, message: impl Into<String>) -> Self {
         Self {
             kind,
             message: message.into(),
@@ -182,12 +185,16 @@ impl SendError {
         )
     }
 
-    pub(crate) fn with_errors(mut self, errors: Value) -> Self {
+    /// The same failure with FCM's reply as [`errors`](Self::errors) gives it.
+    #[must_use]
+    pub fn with_errors(mut self, errors: Value) -> Self {
         self.errors = errors;
         self
     }
 
-    pub(crate) fn with_retry_after(mut self, retry_after: Option<Duration>) -> Self {
+    /// The same failure, asking to wait this long before another attempt.
+    #[must_use]
+    pub fn with_retry_after(mut self, retry_after: Option<Duration>) -> Self {
         self.retry_after = retry_after;
         self
     }
