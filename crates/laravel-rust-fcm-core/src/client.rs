@@ -421,12 +421,14 @@ impl<T: Transport> Client<T> {
 
     /// FCM answers [`UNAUTHORIZED`] when it refuses the access token a request carried: one that expired
     /// early, or that was revoked. The token is forgotten, and each request that got the refusal is sent
-    /// once more with the next token: FCM took nothing from the first attempt, so nothing is sent twice.
+    /// once more with the next token the endpoint gives: FCM took nothing from the first attempt, so no
+    /// message is delivered twice, and a request is on the wire at most twice.
     ///
     /// A `401` for the Apple or the web push credentials is not about the token ([`refuses_token`]):
-    /// the token stays and the refusal is reported. When the endpoint gives the same token again,
-    /// nothing is sent twice, and that token is forgotten as well. A token refused again on the second
-    /// attempt is forgotten too, and its refusal is reported.
+    /// the token stays and the refusal is reported. When the endpoint gives the same token again, the
+    /// request is not repeated, and that token is forgotten as well. A token refused again on the
+    /// second attempt is forgotten too, and its refusal is reported. The package cannot tell a token
+    /// the endpoint gives again from a new one: the next send carries it.
     async fn again_after_a_refused_token(
         &self,
         batch: &[(Value, MessageTarget)],

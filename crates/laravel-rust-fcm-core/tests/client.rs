@@ -645,7 +645,7 @@ async fn a_401_for_the_apple_credentials_is_not_a_refused_token() {
         panic!("the failure is the report's")
     };
     assert_eq!(error.kind(), SendErrorKind::AuthenticationError);
-    // The token was not refused: it is neither asked for again nor sent twice.
+    // The token was not refused: none is asked for again, and the request is not repeated.
     assert_eq!(script.fcm_requests().len(), 1);
     assert_eq!(script.token_requests(), 1);
 }
