@@ -440,7 +440,10 @@ fn quiet_text(text: &str, secrets: &[&str]) -> Option<String> {
         }
     }
 
-    Some(quiet)
+    // The reading is of JSON's tokens and does not vouch for the structure: a token written across
+    // two of them, `truetrue` for one that is so spelled, is left by it. Then the text is not one it
+    // can answer for.
+    (!secrets.iter().any(|secret| quiet.contains(secret))).then_some(quiet)
 }
 
 /// Where the string that starts at `at` ends: the index of its closing quote.
@@ -939,6 +942,16 @@ mod tests {
         failure.without(&["synthetic-access-token"]);
 
         assert_eq!(failure.message(), r#"{"n":1e999,"note":"[not shown]"}"#);
+    }
+
+    #[test]
+    fn a_token_across_two_literals_is_replaced_where_it_stands() {
+        // The reading is of JSON's tokens and does not vouch for the structure. What it would leave is
+        // not trusted: the token is replaced where it stands.
+        let mut failure = SendError::new(SendErrorKind::MessagingError, r#"{"n":truetrue}"#);
+        failure.without(&["truetrue"]);
+
+        assert_eq!(failure.message(), r#"{"n":[not shown]}"#);
     }
 
     #[test]
