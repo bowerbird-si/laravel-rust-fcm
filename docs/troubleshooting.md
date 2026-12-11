@@ -1,0 +1,84 @@
+# Troubleshooting
+
+Entries for the failures that come up with push notifications: a symptom, its cause, and what to do.
+
+## Nothing is sent, and nothing fails
+
+**Cause:** the notifiable gave no target. A notifiable whose `route()` returns `None` is skipped for that channel, without an error.
+
+**Fix:** return `Some(DeviceTokens::one(token))`. Check that the user has a token: a user with an empty `fcm_token` gives one empty token, which is no target. A list of empty tokens only does fail the send, with `no registration tokens provided`.
+
+For a topic, a `TopicRoute::Named` topic that is empty makes the channel skip the message, as PHP returns `null`.
+
+## The send fails with `FCM_CREDENTIALS is not set`
+
+**Cause:** no key was given, and the application is not in production. In production the application does not start without one.
+
+**Fix:** set `FCM_CREDENTIALS` to the path of a service-account key file. In a test, install the fake: `laravel_rust_fcm::testing::fake().await?` needs no key.
+
+## The application does not boot
+
+The error names the setting:
+
+- `FCM_CREDENTIALS is not set`, in production: give the key.
+- `its `type` is not `service_account``, or a field of the key is missing: the file is not a service-account key. Download one from Google's console.
+- `FCM_ENDPOINT` or `FCM_TOKEN_ENDPOINT` has to be an https address, or `http` on a loopback address written as one: `http://localhost:8080` is refused. Write `http://127.0.0.1:8080`.
+- `fcm.timeout and fcm.connect_timeout have to be above zero`.
+- ``FCM_SENDERS entries have to be `name=path` to a service-account key file``.
+
+## The send fails with `no FCM sender is named …`
+
+**Cause:** the message names a sender with `using_client()` that was never given.
+
+**Fix:** name it in `FCM_SENDERS` as `name=path`, or add it in `src/app.rs` with `config.section_mut::<FcmConfig>().sender(name, Credentials::file(path))`. See [Other senders](configuration.md#other-senders).
+
+## The message fails before anything is sent
+
+The error names what is wrong with the message, as an exception PHP throws out of the channel:
+
+- `'from' is a reserved word and can not be used as a key in FCM data payloads`. The keys `from` and `message_type`, and any key starting with `google` or `gcm`, are FCM's. Rename the key.
+- `` `data` must hold strings only``. A value of `data` is not a string.
+- `` `apns.headers` must be a JSON object``, or another part of `apns`. The Apple options have a section that is not an object, such as `"headers": "10"` where `"headers": { "apns-priority": "10" }` was meant.
+- `the given message is missing a target`. A message sent with `Fcm::send` names no token, topic or condition.
+
+## FCM answered 401 or 403 for every token
+
+**Cause:** the key or the project. The failure's kind is `AuthenticationError`.
+
+**Fix:** check that the key is the key of the project the devices are registered in, and that the project may send: [Google's documentation for FCM](https://firebase.google.com/docs/cloud-messaging) lists what to enable on a project and what the service account needs.
+
+## FCM answered 404 for some tokens
+
+**Cause:** FCM does not know those tokens any more: the app was uninstalled, or it was registered to another project. The kind is `NotFound`, or `SenderIdMismatch` for the other project.
+
+**Fix:** listen for `NotificationFailed` and drop those tokens. A send to them never succeeds again. See [Forget expired tokens](cookbook.md#forget-expired-tokens).
+
+## FCM answered 400 with `Invalid JSON payload received. Unknown name …`
+
+**Cause:** a field FCM does not know, in the Android, Apple or web push options. PHP sends the same message and gets the same reply.
+
+**Fix:** compare the option with [Google's reference for the message](https://firebase.google.com/docs/reference/fcm/rest/v1/projects.messages).
+
+## FCM answered 429, 500, 502 or 503
+
+**Cause:** the quota is used up, or FCM is unavailable. The kinds are `QuotaExceeded`, `ServerError` and `ServerUnavailable`, and the first and the last carry a `retry_after()`.
+
+**Fix:** wait for `retry_after()` and send again. A notification queued with `.queue(..)` is retried by the queue worker. A notification sent with `.send(..)` is not: the channel reports each failure as an event.
+
+## The device shows nothing for a data-only message
+
+**Cause:** a message with data and no notification is sent with `apns.payload.aps.content-available: 1`, which tells iOS to deliver it silently. The SDK of the PHP package does the same.
+
+**Fix:** that is what a data-only message is for. To show something, add a notification: `.notification(Notification::new().title("…"))`.
+
+## A queued notification never arrives
+
+**Cause:** no queue worker is running.
+
+**Fix:** run one. See the framework's queues guide.
+
+## The fake refuses to install
+
+**Cause:** `testing::fake()` installs only with `APP_ENV=testing`. A name that is merely not `production`, such as a misspelt one, does not take a fake either.
+
+**Fix:** run the test in the testing environment.

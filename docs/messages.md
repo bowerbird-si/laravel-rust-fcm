@@ -1,0 +1,166 @@
+# Messages
+
+A message is what one device, one topic or one condition receives: the notification it shows, the data the app reads, and the options of each platform. This page shows how to build one, what FCM receives, and how to send without a framework.
+
+## Build a message
+
+`FcmMessage` is built with fluent calls, as the PHP package's `FcmMessage` is. This is the PHP README's example:
+
+```rust
+use laravel_rust_fcm::{FcmMessage, Notification};
+use serde_json::json;
+
+fn main() -> Result<(), laravel_rust_fcm::Error> {
+    // The PHP README's message: `FcmMessage::create()` with a notification, data and the Android
+    // and Apple options.
+    let message = FcmMessage::new()
+        .token("a-device-token")
+        .notification(
+            Notification::new()
+                .title("Account Activated")
+                .body("Your account has been activated.")
+                .image("https://example.com/url-to-image-here.png"),
+        )
+        .data([("data1", "value"), ("data2", "value2")])
+        .android(json!({
+            "notification": { "color": "#0A0A0A", "sound": "default" },
+            "fcm_options": { "analytics_label": "analytics" },
+        }))
+        .ios(json!({
+            "payload": { "aps": { "sound": "default" } },
+            "fcm_options": { "analytics_label": "analytics" },
+        }));
+
+    // What FCM receives: PHP's `FcmMessage::toArray()`, with the two APNs fields the PHP pipeline adds.
+    println!("{}", message.to_json()?);
+
+    Ok(())
+}
+```
+
+The calls, and what they set:
+
+| Call | What it sets |
+| --- | --- |
+| `token(token)` | The device the message goes to. A channel sets this for you, from the notifiable's tokens. |
+| `topic(topic)` | The topic the message goes to, such as `news`. |
+| `condition(condition)` | A condition, such as `"'news' in topics && 'sports' in topics"`. |
+| `name(name)` | A name for analytics. |
+| `notification(Notification)` | What the device shows: `title()`, `body()` and `image()`. |
+| `data(pairs)` | The key-value pairs the app reads. The values are strings. |
+| `custom(object)` | Every other option at once, as a JSON object. |
+| `android(object)` | The Android options, under `android`. |
+| `ios(object)` | The Apple options, under `apns`. |
+| `webpush(object)` | The web push options, under `webpush`. |
+| `using_client(name)` | The sender that sends it, when the application has more than one. See [Pick another sender](cookbook.md#pick-another-sender). |
+
+The options of `android()`, `ios()` and `webpush()` are FCM's own fields, as [Google documents them](https://firebase.google.com/docs/reference/fcm/rest/v1/projects.messages). They take a `serde_json::Value`, so a struct of your own goes through `serde_json::to_value`:
+
+```rust
+use laravel_rust_fcm::FcmMessage;
+use serde::Serialize;
+
+#[derive(Serialize)]
+struct AndroidPriority {
+    priority: &'static str,
+}
+
+fn message() -> Result<FcmMessage, serde_json::Error> {
+    let android = serde_json::to_value(AndroidPriority { priority: "high" })?;
+
+    Ok(FcmMessage::new().token("a-device-token").android(android))
+}
+```
+
+## What FCM receives
+
+`FcmMessage::to_json()` writes what PHP's `FcmMessage::toArray()` writes. The program above prints:
+
+```json
+{"data":{"data1":"value","data2":"value2"},"token":"a-device-token","notification":{"title":"Account Activated","body":"Your account has been activated.","image":"https://example.com/url-to-image-here.png"},"android":{"notification":{"color":"#0A0A0A","sound":"default"},"fcm_options":{"analytics_label":"analytics"}},"apns":{"payload":{"aps":{"sound":"default"}},"fcm_options":{"analytics_label":"analytics"}}}
+```
+
+Three things carry over from PHP:
+
+- **The order of the keys.** `name`, `data`, `token`, `topic`, `condition` and `notification` come first, in that order, then the other options in the order you set them. An option set under one of the six names replaces that field where it stands.
+- **What is left out.** A value PHP's `array_filter` drops is not written: `""`, `"0"`, `false`, `0` and an empty object. A title of `"0"` is not sent, as in PHP.
+- **Two APNs fields are added when the message is sent.** They are not in the JSON above, because they are the SDK's and not the message's. A message that shows something gets `apns.headers.apns-push-type: alert`. A message that only carries data gets `apns.headers.apns-push-type: background` and `apns.payload.aps.content-available: 1`, which makes iOS deliver it silently. A header you set yourself is kept.
+
+So the SDK's own pipeline sends this for an alert:
+
+```json
+{"message":{"token":"token","notification":{"title":"title","body":"body"},"apns":{"headers":{"apns-push-type":"alert"}}}}
+```
+
+and this for data alone:
+
+```json
+{"message":{"data":{"a":"b"},"token":"token","apns":{"headers":{"apns-push-type":"background"},"payload":{"aps":{"content-available":1}}}}}
+```
+
+Both are fixtures the PHP SDK generated; the tests compare the port's requests with them.
+
+## What is refused
+
+A message is checked while the notification is built, so a refusal fails before anything is queued or sent:
+
+- A value of `data` that is not a string. In Rust it does not compile.
+- A key of `data` that FCM reserves: `from`, `message_type`, and anything starting with `google` or `gcm`, whatever the case.
+- `custom()`, `android()` or `ios()` given something that is not a JSON object.
+- A send to a message with neither a token, a topic nor a condition.
+
+## Without a framework
+
+`laravel-rust-fcm-core` sends the same message with no framework: it needs a service account and a transport, which is whatever carries a request for you.
+
+```rust
+use laravel_rust_fcm_core::{Client, FcmMessage, ServiceAccount};
+
+async fn send(transport: impl laravel_rust_fcm_core::Transport) -> Result<(), laravel_rust_fcm_core::Error> {
+    let account = ServiceAccount::from_file("service-account.json")?;
+    let client = Client::new(transport, account);
+    let message = FcmMessage::new().token("a-device-token");
+
+    // FCM's reply for the message, or the failure of the token.
+    let _reply = client.send(&message).await?;
+
+    Ok(())
+}
+```
+
+The client makes the access token, caches it until a minute before it expires, and posts one request per target. For many tokens, `send_multicast` gives a report per token and never fails for a refusal:
+
+```rust
+use laravel_rust_fcm_core::Client;
+
+async fn multicast(client: &Client<impl laravel_rust_fcm_core::Transport>) {
+    let message = laravel_rust_fcm_core::FcmMessage::new();
+    let report = client
+        .send_multicast(&message, ["a-device-token", "another-token"])
+        .await
+        .expect("a report");
+
+    // The tokens to send to again, and the ones FCM does not know.
+    let _valid = report.valid_tokens();
+    let _unknown = report.unknown_tokens();
+}
+```
+
+A failure FCM reported for one target is in its report, as the PHP SDK keeps it in a `MessagingException`:
+
+| FCM's answer | `SendErrorKind` | What to do |
+| --- | --- | --- |
+| `400` | `InvalidMessage` | The message is wrong. The message text says which field. |
+| `401`, `403` | `AuthenticationError` | The key, the project, or the permission to send. |
+| `403` with a sender mismatch | `SenderIdMismatch` | The token belongs to another project: drop it. |
+| `404` | `NotFound` | FCM does not know the token: drop it. |
+| `429` | `QuotaExceeded` | Wait for `retry_after()`, then send again. |
+| `500` | `ServerError` | Send again later. |
+| `502`, `503` | `ServerUnavailable` | Wait for `retry_after()`, then send again. |
+| Another status | `MessagingError` | The message text is FCM's. |
+| No reply | `ApiConnectionFailed` | The network. Send again later. |
+
+## Next
+
+- [Cookbook](cookbook.md): the same with the channels of Laravel for Rust.
+- [Migrating from PHP](migrating-from-php.md): each call of the PHP package and its equivalent.

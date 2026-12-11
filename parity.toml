@@ -30,19 +30,643 @@ hand_maintained = ["conformance/fixtures/differences.json"]
 
 [fixtures]
 # The counting rule is in conformance/README.md. The Go port follows this set with `kit parity sync`.
-count = 183
+count = 191
 source = "self"
 
 [parity]
-level = "partial"
+level = "full"
 verified = 2026-12-11
 
-# One row per upstream ability, all `planned` at first. Mark at least one row core = true.
-# A covered ability names specific tests or cases, for example:
-# tests = ["tests/limit.rs::multibyte_ellipsis", "conformance/cases/str.json#limit-multibyte"]
-# See the php-parity skill.
+# Test paths, in full:
+#   core       = crates/laravel-rust-fcm-core/tests/conformance.rs
+#   client     = crates/laravel-rust-fcm-core/tests/client.rs
+#   adapter    = crates/laravel-rust-fcm/tests/conformance.rs
+#   cookbook   = crates/laravel-rust-fcm/tests/cookbook.rs
+#   provider   = crates/laravel-rust-fcm/tests/provider.rs
+
 [[ability]]
-id = "example"
-upstream = "Replace with the first ability of laravel-notification-channels/fcm"
-status = "planned"
+id = "message.create"
+upstream = "new FcmMessage(...$args) / FcmMessage::create(...$args)"
+status = "covered"
 core = true
+tests = [
+  "crates/laravel-rust-fcm-core/tests/conformance.rs::messages_match_php",
+  "conformance/fixtures/message.json#message:create:empty",
+  "conformance/fixtures/message.json#message:create:all-arguments",
+  "conformance/fixtures/message.json#message:create:null-arguments",
+]
+
+[[ability]]
+id = "message.name"
+upstream = "FcmMessage::name(?string $name)"
+status = "covered"
+core = true
+tests = [
+  "crates/laravel-rust-fcm-core/tests/conformance.rs::messages_match_php",
+  "conformance/fixtures/message.json#message:name:set",
+  "conformance/fixtures/message.json#message:name:unset",
+  "conformance/fixtures/message.json#message:name:zero-string",
+]
+
+[[ability]]
+id = "message.token"
+upstream = "FcmMessage::token(?string $token)"
+status = "covered"
+core = true
+tests = [
+  "crates/laravel-rust-fcm-core/tests/conformance.rs::messages_match_php",
+  "conformance/fixtures/message.json#message:token:set",
+  "conformance/fixtures/message.json#message:token:zero-string",
+]
+
+[[ability]]
+id = "message.topic"
+upstream = "FcmMessage::topic(?string $topic)"
+status = "covered"
+core = true
+tests = [
+  "crates/laravel-rust-fcm-core/tests/conformance.rs::messages_match_php",
+  "conformance/fixtures/message.json#message:topic:set",
+]
+
+[[ability]]
+id = "message.condition"
+upstream = "FcmMessage::condition(?string $condition)"
+status = "covered"
+core = true
+tests = [
+  "crates/laravel-rust-fcm-core/tests/conformance.rs::messages_match_php",
+  "conformance/fixtures/message.json#message:condition:set",
+]
+
+[[ability]]
+id = "message.data"
+upstream = "data(?array $data): replaces the data and refuses a value that is not a string"
+status = "covered"
+core = true
+tests = [
+  "crates/laravel-rust-fcm-core/tests/conformance.rs::messages_match_php",
+  "conformance/fixtures/message.json#message:data:set",
+  "conformance/fixtures/message.json#message:data:replaced",
+  "conformance/fixtures/message.json#message:data:non-string-value",
+]
+
+[[ability]]
+id = "message.custom"
+upstream = "custom(?array $custom = []): replaces every custom option"
+status = "covered"
+core = true
+tests = [
+  "crates/laravel-rust-fcm-core/tests/conformance.rs::messages_match_php",
+  "conformance/fixtures/message.json#message:custom:set",
+  "conformance/fixtures/message.json#message:custom:replaced",
+  "conformance/fixtures/message.json#message:custom:overrides-token",
+]
+
+[[ability]]
+id = "message.android"
+upstream = "android(?array $options = []): custom['android']"
+status = "covered"
+core = true
+tests = [
+  "crates/laravel-rust-fcm-core/tests/conformance.rs::messages_match_php",
+  "conformance/fixtures/message.json#message:android:set",
+  "conformance/fixtures/message.json#message:android:keeps-its-place",
+  "conformance/fixtures/message.json#message:android:empty",
+]
+
+[[ability]]
+id = "message.ios"
+upstream = "ios(?array $options = []): custom['apns']"
+status = "covered"
+core = true
+tests = [
+  "crates/laravel-rust-fcm-core/tests/conformance.rs::messages_match_php",
+  "conformance/fixtures/message.json#message:ios:set",
+  "conformance/fixtures/message.json#message:ios:replaces-its-own",
+]
+
+[[ability]]
+id = "message.using-client"
+upstream = "usingClient(Messaging $client): the message names the client that sends it"
+status = "covered"
+core = true
+tests = [
+  "crates/laravel-rust-fcm/tests/conformance.rs::the_channel_matches_php",
+  "crates/laravel-rust-fcm/tests/conformance.rs::the_topic_channel_matches_php",
+  "crates/laravel-rust-fcm/tests/provider.rs::a_message_picks_a_named_sender",
+  "conformance/fixtures/channel.json#channel:send:custom-client",
+  "conformance/fixtures/topic-channel.json#topic-channel:send:custom-client",
+]
+
+[[ability]]
+id = "message.to-array"
+upstream = "toArray(): key order, and array_filter dropping falsy values"
+status = "covered"
+core = true
+tests = [
+  "crates/laravel-rust-fcm-core/tests/conformance.rs::messages_match_php",
+  "crates/laravel-rust-fcm-core/src/message.rs::the_order_is_phps_and_falsy_fields_are_left_out",
+  "conformance/fixtures/message.json#message:create:falsy-arguments",
+  "conformance/fixtures/message.json#message:custom:falsy-values",
+  "conformance/fixtures/message.json#message:readme-example",
+]
+
+[[ability]]
+id = "message.json-serialize"
+upstream = "jsonSerialize(): the same array, so json_encode($message) writes the same JSON"
+status = "covered"
+core = false
+tests = [
+  "crates/laravel-rust-fcm-core/tests/conformance.rs::messages_match_php",
+  "conformance/fixtures/message.json#message:readme-example",
+]
+
+[[ability]]
+id = "message.properties"
+upstream = "The public properties $name to $client, read and written directly"
+status = "diverged"
+core = false
+reason = "The fields are private: the fluent calls set them and `to_value()` shows them. A property written directly skipped the check `data()` makes."
+tests = [
+  "crates/laravel-rust-fcm-core/tests/conformance.rs::messages_match_php",
+]
+
+[[ability]]
+id = "message.macroable"
+upstream = "Macroable: macro(), mixin(), hasMacro(), flushMacros(), __call(), __callStatic()"
+status = "diverged"
+core = false
+reason = "Rust has no macros on a type. `custom()`, `android()` and `ios()` take any JSON object, which is what a macro ended up building."
+tests = [
+  "crates/laravel-rust-fcm-core/src/message.rs::a_custom_option_replaces_the_field_of_the_same_name_in_place",
+]
+
+[[ability]]
+id = "notification.create"
+upstream = "new Notification(...$args) / Notification::create(...$args)"
+status = "covered"
+core = true
+tests = [
+  "crates/laravel-rust-fcm-core/tests/conformance.rs::notifications_match_php",
+  "conformance/fixtures/notification.json#notification:create:empty",
+  "conformance/fixtures/notification.json#notification:create:all-arguments",
+]
+
+[[ability]]
+id = "notification.title"
+upstream = "Notification::title(?string $title)"
+status = "covered"
+core = false
+tests = [
+  "crates/laravel-rust-fcm-core/tests/conformance.rs::notifications_match_php",
+  "conformance/fixtures/notification.json#notification:title:set",
+  "conformance/fixtures/notification.json#notification:title:empty-string",
+]
+
+[[ability]]
+id = "notification.body"
+upstream = "Notification::body(?string $body)"
+status = "covered"
+core = false
+tests = [
+  "crates/laravel-rust-fcm-core/tests/conformance.rs::notifications_match_php",
+  "conformance/fixtures/notification.json#notification:body:set",
+  "conformance/fixtures/notification.json#notification:body:zero-string",
+]
+
+[[ability]]
+id = "notification.image"
+upstream = "Notification::image(?string $image)"
+status = "covered"
+core = false
+tests = [
+  "crates/laravel-rust-fcm-core/tests/conformance.rs::notifications_match_php",
+  "conformance/fixtures/notification.json#notification:image:set",
+  "conformance/fixtures/notification.json#notification:create:image-only",
+]
+
+[[ability]]
+id = "notification.to-array"
+upstream = "Notification::toArray()"
+status = "covered"
+core = true
+tests = [
+  "crates/laravel-rust-fcm-core/tests/conformance.rs::notifications_match_php",
+  "crates/laravel-rust-fcm-core/src/notification.rs::the_order_is_title_body_image_and_falsy_fields_are_left_out",
+  "conformance/fixtures/notification.json#notification:order",
+  "conformance/fixtures/notification.json#notification:create:falsy-arguments",
+  "conformance/fixtures/notification.json#notification:multiline",
+]
+
+[[ability]]
+id = "notification.properties"
+upstream = "The public properties $title, $body, $image"
+status = "diverged"
+core = false
+reason = "The fields are private: `Notification::new()` with `title()`, `body()` and `image()` sets them."
+tests = [
+  "crates/laravel-rust-fcm-core/tests/conformance.rs::notifications_match_php",
+]
+
+[[ability]]
+id = "resource.create"
+upstream = "FcmResource::create(...$args) and its abstract toArray(): the base a resource of one's own extends"
+status = "diverged"
+core = false
+reason = "There is no base type to extend. `custom()` takes any JSON object, so a typed config is a struct that serialises to one."
+tests = [
+  "crates/laravel-rust-fcm-core/tests/conformance.rs::messages_match_php",
+  "conformance/fixtures/message.json#message:custom:set",
+]
+
+[[ability]]
+id = "channel.construct"
+upstream = "new FcmChannel(Dispatcher $events, Messaging $client)"
+status = "covered"
+core = false
+tests = [
+  "crates/laravel-rust-fcm/tests/cookbook.rs::a_notification_reaches_fcm_with_the_token_the_user_gives",
+  "crates/laravel-rust-fcm/tests/provider.rs::a_key_given_as_a_file_is_read_from_the_file",
+]
+
+[[ability]]
+id = "channel.tokens-per-request"
+upstream = "FcmChannel::TOKENS_PER_REQUEST = 500: the tokens are sent in chunks"
+status = "covered"
+core = false
+tests = [
+  "crates/laravel-rust-fcm/tests/conformance.rs::the_channel_matches_php",
+  "crates/laravel-rust-fcm-core/tests/client.rs::more_tokens_than_one_round_take_another_round_and_the_same_token",
+  "conformance/fixtures/channel.json#channel:send:exactly-500-tokens",
+  "conformance/fixtures/channel.json#channel:send:501-tokens",
+]
+
+[[ability]]
+id = "channel.send"
+upstream = "FcmChannel::send(mixed $notifiable, Notification $notification)"
+status = "covered"
+core = true
+tests = [
+  "crates/laravel-rust-fcm/tests/conformance.rs::the_channel_matches_php",
+  "crates/laravel-rust-fcm/tests/cookbook.rs::a_notification_reaches_fcm_with_the_token_the_user_gives",
+  "conformance/fixtures/channel.json#channel:send:one-token",
+  "conformance/fixtures/channel.json#channel:send:route-two-tokens",
+]
+
+[[ability]]
+id = "channel.send.return"
+upstream = "send() returns a Collection of MulticastSendReport, one per chunk"
+status = "diverged"
+core = false
+reason = "The channel returns nothing, as Laravel for Rust's channels do. `Fcm::send_multicast` gives one report for every token, and each failure is an event."
+tests = [
+  "crates/laravel-rust-fcm/tests/cookbook.rs::a_notification_reaches_fcm_with_the_token_the_user_gives",
+  "crates/laravel-rust-fcm/tests/provider.rs::one_token_is_asked_for_and_kept_while_it_lasts",
+]
+
+[[ability]]
+id = "channel.send.route"
+upstream = "routeNotificationForFcm(): a token or an array of them; none, and PHP returns null"
+status = "covered"
+core = true
+tests = [
+  "crates/laravel-rust-fcm/tests/conformance.rs::the_channel_matches_php",
+  "conformance/fixtures/channel.json#channel:send:route-null",
+  "conformance/fixtures/channel.json#channel:send:route-two-tokens",
+  "conformance/fixtures/channel.json#channel:send:no-route-method",
+]
+
+[[ability]]
+id = "channel.send.tokens"
+upstream = "Tokens that are '' are left out; when none are left, InvalidArgument escapes send()"
+status = "covered"
+core = false
+tests = [
+  "crates/laravel-rust-fcm/tests/conformance.rs::the_channel_matches_php",
+  "crates/laravel-rust-fcm/tests/conformance.rs::channel_failures_match_php",
+  "conformance/fixtures/errors.json#errors:channel:only-an-empty-token",
+  "conformance/fixtures/errors.json#errors:channel:empty-token-in-the-route",
+]
+
+[[ability]]
+id = "channel.send.custom-client"
+upstream = "$message->client ?? $this->client"
+status = "covered"
+core = false
+tests = [
+  "crates/laravel-rust-fcm/tests/conformance.rs::the_channel_matches_php",
+  "conformance/fixtures/channel.json#channel:send:custom-client",
+]
+
+[[ability]]
+id = "channel.check-report-for-failures"
+upstream = "checkReportForFailures(): one event per failed SendReport, in every chunk"
+status = "covered"
+core = false
+tests = [
+  "crates/laravel-rust-fcm/tests/conformance.rs::the_channel_matches_php",
+  "crates/laravel-rust-fcm/tests/cookbook.rs::a_token_fcm_does_not_know_dispatches_an_event_and_the_send_succeeds",
+  "conformance/fixtures/channel.json#channel:send:one-failure",
+  "conformance/fixtures/channel.json#channel:send:two-failures",
+  "conformance/fixtures/channel.json#channel:send:failures-in-two-chunks",
+]
+
+[[ability]]
+id = "channel.dispatch-failed-notification"
+upstream = "NotificationFailed($notifiable, $notification, FcmChannel::class, ['report' => $report])"
+status = "diverged"
+core = false
+reason = "The event carries the channel, the token and the report, and not the notifiable or the notification: Laravel for Rust hands a channel only the route and the message. A listener finds the device by its token."
+tests = [
+  "crates/laravel-rust-fcm/tests/cookbook.rs::a_token_fcm_does_not_know_dispatches_an_event_and_the_send_succeeds",
+  "crates/laravel-rust-fcm/tests/conformance.rs::channel_failures_match_php",
+  "conformance/fixtures/errors.json#errors:channel:two-tokens-one-fails",
+]
+
+[[ability]]
+id = "topic-channel.construct"
+upstream = "new FcmTopicChannel(Dispatcher $events, Messaging $client)"
+status = "covered"
+core = false
+tests = [
+  "crates/laravel-rust-fcm/tests/conformance.rs::the_topic_channel_matches_php",
+]
+
+[[ability]]
+id = "topic-channel.send"
+upstream = "FcmTopicChannel::send(): the anonymous route's topic, else the message's own"
+status = "covered"
+core = true
+tests = [
+  "crates/laravel-rust-fcm/tests/conformance.rs::the_topic_channel_matches_php",
+  "crates/laravel-rust-fcm/tests/cookbook.rs::a_topic_notification_goes_to_the_topic",
+  "conformance/fixtures/topic-channel.json#topic-channel:send:anonymous-route",
+  "conformance/fixtures/topic-channel.json#topic-channel:send:message-topic",
+  "conformance/fixtures/topic-channel.json#topic-channel:send:anonymous-route-overrides-message-topic",
+  "conformance/fixtures/topic-channel.json#topic-channel:send:model-route-method-ignored",
+]
+
+[[ability]]
+id = "topic-channel.send.return"
+upstream = "send() returns what the client returned: FCM's reply as an array"
+status = "diverged"
+core = false
+reason = "The channel returns nothing. `Fcm::send` gives FCM's reply."
+tests = [
+  "crates/laravel-rust-fcm/tests/cookbook.rs::a_topic_notification_goes_to_the_topic",
+]
+
+[[ability]]
+id = "topic-channel.send.no-topic"
+upstream = "No topic, or one that is empty: PHP returns null"
+status = "covered"
+core = false
+tests = [
+  "crates/laravel-rust-fcm/tests/conformance.rs::the_topic_channel_matches_php",
+  "conformance/fixtures/topic-channel.json#topic-channel:send:model-without-topic",
+  "conformance/fixtures/topic-channel.json#topic-channel:send:anonymous-without-route",
+  "conformance/fixtures/topic-channel.json#topic-channel:send:anonymous-route-empty-string",
+  "conformance/fixtures/topic-channel.json#topic-channel:send:anonymous-route-zero-string",
+]
+
+[[ability]]
+id = "topic-channel.send.custom-client"
+upstream = "$message->client ?? $this->client"
+status = "covered"
+core = false
+tests = [
+  "crates/laravel-rust-fcm/tests/conformance.rs::the_topic_channel_matches_php",
+  "conformance/fixtures/topic-channel.json#topic-channel:send:custom-client",
+]
+
+[[ability]]
+id = "topic-channel.dispatch-failed-notification"
+upstream = "NotificationFailed(..., FcmTopicChannel::class, ['exception' => $e]), then null"
+status = "diverged"
+core = false
+reason = "The send succeeds and the event carries the channel, the topic and the failure, and not the notifiable or the notification, as Laravel for Rust hands a channel only the route and the message."
+tests = [
+  "crates/laravel-rust-fcm/tests/conformance.rs::channel_failures_match_php",
+  "conformance/fixtures/errors.json#errors:topic-channel:not-found",
+  "conformance/fixtures/errors.json#errors:topic-channel:network-error",
+]
+
+[[ability]]
+id = "client.send"
+upstream = "Kreait\\Firebase\\Contract\\Messaging::send($message): one request, FCM's reply as an array"
+status = "covered"
+core = true
+tests = [
+  "crates/laravel-rust-fcm-core/tests/conformance.rs::the_wire_format_matches_php",
+  "conformance/fixtures/wire.json#wire:send:alert",
+  "conformance/fixtures/wire.json#wire:send:no-target",
+  "conformance/fixtures/wire.json#wire:send:validate-only",
+]
+
+[[ability]]
+id = "client.send-multicast"
+upstream = "Messaging::sendMulticast($message, $tokens): one request per token, its target replaced"
+status = "covered"
+core = true
+tests = [
+  "crates/laravel-rust-fcm-core/tests/conformance.rs::the_wire_format_matches_php",
+  "crates/laravel-rust-fcm-core/tests/client.rs::a_multicast_keeps_the_order_of_the_tokens_however_long_each_takes",
+  "conformance/fixtures/wire.json#wire:multicast:three-tokens",
+  "conformance/fixtures/wire.json#wire:multicast:only-empty-tokens",
+  "conformance/fixtures/wire.json#wire:multicast:no-tokens",
+  "conformance/fixtures/wire.json#wire:multicast:duplicate-tokens",
+]
+
+[[ability]]
+id = "client.apns-push-type"
+upstream = "SetApnsPushTypeIfNeeded: apns.headers.apns-push-type"
+status = "covered"
+core = false
+tests = [
+  "crates/laravel-rust-fcm-core/tests/conformance.rs::the_wire_format_matches_php",
+  "conformance/fixtures/wire.json#wire:send:alert",
+  "conformance/fixtures/wire.json#wire:send:data-only",
+  "conformance/fixtures/wire.json#wire:send:apns-push-type-in-another-case",
+]
+
+[[ability]]
+id = "client.apns-content-available"
+upstream = "SetApnsContentAvailableIfNeeded: aps.content-available = 1 on a data-only message"
+status = "covered"
+core = false
+tests = [
+  "crates/laravel-rust-fcm-core/tests/conformance.rs::the_wire_format_matches_php",
+  "conformance/fixtures/wire.json#wire:send:data-only",
+  "conformance/fixtures/wire.json#wire:send:apns-push-type-given-background",
+]
+
+[[ability]]
+id = "client.apns-normalise"
+upstream = "ApnsConfig::toArray() when a processor changes the message"
+status = "covered"
+core = false
+tests = [
+  "crates/laravel-rust-fcm-core/tests/conformance.rs::the_wire_format_matches_php",
+  "conformance/fixtures/wire.json#wire:send:apns-unknown-keys-dropped",
+  "conformance/fixtures/wire.json#wire:send:apns-null-values",
+  "conformance/fixtures/wire.json#wire:send:apns-empty-sections",
+  "conformance/fixtures/wire.json#wire:send:apns-headers-not-a-map",
+]
+
+[[ability]]
+id = "client.data-keys"
+upstream = "MessageData::fromArray(): reserved words, reserved prefixes, values that are strings"
+status = "covered"
+core = false
+tests = [
+  "crates/laravel-rust-fcm-core/tests/conformance.rs::the_wire_format_matches_php",
+  "crates/laravel-rust-fcm-core/src/data.rs::the_reserved_words_and_prefixes_are_refused_whatever_their_case",
+  "crates/laravel-rust-fcm/tests/cookbook.rs::a_message_fcm_would_refuse_fails_before_anything_is_sent",
+  "conformance/fixtures/wire.json#wire:send:reserved-data-key-from",
+  "conformance/fixtures/wire.json#wire:send:reserved-data-prefix-google",
+  "conformance/fixtures/wire.json#wire:send:reserved-words-elsewhere-in-the-key",
+  "conformance/fixtures/wire.json#wire:send:custom-data-with-a-number",
+]
+
+[[ability]]
+id = "client.errors"
+upstream = "MessagingApiExceptionConverter: status to exception class, message, errors(), retryAfter()"
+status = "covered"
+core = true
+tests = [
+  "crates/laravel-rust-fcm-core/tests/conformance.rs::fcm_failures_match_php",
+  "conformance/fixtures/errors.json#errors:send:400-not-a-valid-token",
+  "conformance/fixtures/errors.json#errors:send:403-sender-id-mismatch-detail",
+  "conformance/fixtures/errors.json#errors:send:429-retry-after-date",
+  "conformance/fixtures/errors.json#errors:send:502-html",
+  "conformance/fixtures/errors.json#errors:send:503",
+]
+
+[[ability]]
+id = "client.errors.connection"
+upstream = "A network failure: ApiConnectionFailed"
+status = "covered"
+core = false
+tests = [
+  "crates/laravel-rust-fcm-core/tests/conformance.rs::fcm_failures_match_php",
+  "crates/laravel-rust-fcm-core/tests/client.rs::a_request_that_never_gets_a_reply_is_a_failure_in_the_report",
+  "crates/laravel-rust-fcm/tests/conformance.rs::channel_failures_match_php",
+  "conformance/fixtures/errors.json#errors:send:network-error",
+  "conformance/fixtures/errors.json#errors:multicast:network-error",
+]
+
+[[ability]]
+id = "client.auth"
+upstream = "The service account's access token, cached by Google\\Auth\\FetchAuthTokenCache"
+status = "covered"
+core = true
+tests = [
+  "crates/laravel-rust-fcm-core/tests/conformance.rs::the_token_request_matches_google_auth",
+  "crates/laravel-rust-fcm-core/tests/client.rs::the_access_token_is_fetched_once_and_reused",
+  "crates/laravel-rust-fcm-core/tests/client.rs::the_access_token_is_asked_for_again_before_it_expires",
+  "crates/laravel-rust-fcm/tests/provider.rs::one_token_is_asked_for_and_kept_while_it_lasts",
+  "conformance/fixtures/token.json#token:request",
+  "conformance/fixtures/token.json#token:error-reply",
+]
+
+[[ability]]
+id = "client.auth.scopes"
+upstream = "The assertion asks for the eight scopes of Kreait\\Firebase\\Factory::API_CLIENT_SCOPES"
+status = "diverged"
+core = false
+reason = "The assertion asks for `https://www.googleapis.com/auth/firebase.messaging` alone, the one scope sending messages needs. The request is otherwise the one `google/auth` makes."
+tests = [
+  "crates/laravel-rust-fcm-core/tests/conformance.rs::the_token_request_matches_google_auth",
+  "conformance/fixtures/token.json#token:request-with-the-sdk-scopes",
+]
+
+[[ability]]
+id = "report.send-report"
+upstream = "SendReport: target(), isSuccess(), isFailure(), result(), error()"
+status = "covered"
+core = false
+tests = [
+  "crates/laravel-rust-fcm-core/tests/conformance.rs::fcm_failures_match_php",
+  "crates/laravel-rust-fcm-core/src/report.rs::a_report_sorts_its_tokens",
+  "conformance/fixtures/errors.json#errors:multicast:mixed-success-and-not-found",
+]
+
+[[ability]]
+id = "report.send-report.invalid-token"
+upstream = "SendReport::messageTargetWasInvalid()"
+status = "covered"
+core = false
+tests = [
+  "crates/laravel-rust-fcm-core/tests/conformance.rs::fcm_failures_match_php",
+  "crates/laravel-rust-fcm-core/src/report.rs::invalid_token_is_what_the_expression_matches",
+  "conformance/fixtures/errors.json#errors:multicast:invalid-token",
+]
+
+[[ability]]
+id = "report.send-report.invalid-message"
+upstream = "SendReport::messageWasInvalid()"
+status = "covered"
+core = false
+tests = [
+  "crates/laravel-rust-fcm-core/tests/conformance.rs::fcm_failures_match_php",
+  "conformance/fixtures/errors.json#errors:send:400-unknown-field",
+  "conformance/fixtures/errors.json#errors:multicast:invalid-token",
+]
+
+[[ability]]
+id = "report.send-report.unknown-token"
+upstream = "SendReport::messageWasSentToUnknownToken()"
+status = "covered"
+core = false
+tests = [
+  "crates/laravel-rust-fcm-core/tests/conformance.rs::fcm_failures_match_php",
+  "crates/laravel-rust-fcm/tests/cookbook.rs::a_token_fcm_does_not_know_dispatches_an_event_and_the_send_succeeds",
+  "conformance/fixtures/errors.json#errors:multicast:unknown-tokens",
+]
+
+[[ability]]
+id = "report.send-report.message"
+upstream = "SendReport::message(): the message the report is of"
+status = "diverged"
+core = false
+reason = "The report carries the target and not the message. A notification owns its data, so a listener builds the message again, or reads the token."
+tests = [
+  "crates/laravel-rust-fcm-core/tests/conformance.rs::fcm_failures_match_php",
+]
+
+[[ability]]
+id = "report.multicast"
+upstream = "MulticastSendReport: getItems(), successes(), failures(), hasFailures(), count()"
+status = "covered"
+core = false
+tests = [
+  "crates/laravel-rust-fcm-core/tests/conformance.rs::fcm_failures_match_php",
+  "crates/laravel-rust-fcm-core/tests/client.rs::a_multicast_keeps_the_order_of_the_tokens_however_long_each_takes",
+  "crates/laravel-rust-fcm/tests/conformance.rs::the_channel_matches_php",
+]
+
+[[ability]]
+id = "report.multicast.tokens"
+upstream = "MulticastSendReport: validTokens(), unknownTokens(), invalidTokens()"
+status = "covered"
+core = false
+tests = [
+  "crates/laravel-rust-fcm-core/tests/conformance.rs::fcm_failures_match_php",
+  "crates/laravel-rust-fcm-core/src/report.rs::a_report_sorts_its_tokens",
+  "crates/laravel-rust-fcm/tests/provider.rs::one_token_is_asked_for_and_kept_while_it_lasts",
+  "conformance/fixtures/errors.json#errors:multicast:unknown-tokens",
+  "conformance/fixtures/errors.json#errors:multicast:invalid-token",
+]
+
+[[ability]]
+id = "config.credentials"
+upstream = "FIREBASE_CREDENTIALS, read by kreait/laravel-firebase"
+status = "diverged"
+core = false
+reason = "The PHP package reads no setting of its own. The port has a section of its own: `FCM_CREDENTIALS` is the key file or its JSON, `FCM_SENDERS` the other senders, and `FCM_ENDPOINT`, `FCM_TOKEN_ENDPOINT`, `FCM_TIMEOUT` and `FCM_CONNECT_TIMEOUT` the request."
+tests = [
+  "crates/laravel-rust-fcm/tests/provider.rs::a_key_given_as_a_file_is_read_from_the_file",
+  "crates/laravel-rust-fcm/tests/provider.rs::the_key_is_never_shown",
+  "crates/laravel-rust-fcm/tests/provider.rs::in_production_the_application_does_not_boot_without_a_key",
+]
