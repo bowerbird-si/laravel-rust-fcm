@@ -110,7 +110,7 @@ A message is checked while the notification is built, so a refusal fails before 
 - A key of `data` that FCM reserves: `from`, `message_type`, and anything starting with `google` or `gcm`, whatever the case.
 - `custom()` given something that is not a JSON object.
 - A section of `apns` that is not an object: `headers`, `payload`, the `aps` inside the payload, or `fcm_options`.
-- What `android()`, `ios()` and `webpush()` were given is written as it stands, as PHP's `custom()` writes it, with one exception: an `apns` that is not an object is read as no options, and the two APNs fields are written over it, as PHP's pipeline does. Give them an object.
+- What `android()`, `ios()` and `webpush()` were given is written as it stands, as PHP's `custom()` writes it. An `apns` that is not an object is not refused: it is read as no options, and the APNs fields the pipeline adds to a message are written over it, as in PHP. A message it adds none to carries the value as it stands. Give them an object.
 - A send to a message with neither a token, a topic nor a condition.
 
 ## Without a framework

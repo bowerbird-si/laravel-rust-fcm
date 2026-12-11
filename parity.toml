@@ -333,6 +333,7 @@ core = false
 tests = [
   "crates/laravel-rust-fcm/tests/conformance.rs::the_channel_matches_php",
   "crates/laravel-rust-fcm-core/tests/client.rs::more_tokens_than_one_round_take_another_round_and_the_same_token",
+  "crates/laravel-rust-fcm-core/tests/client.rs::a_round_is_the_500_tokens_of_the_constant",
   "conformance/fixtures/channel.json#channel:send:exactly-500-tokens",
   "conformance/fixtures/channel.json#channel:send:501-tokens",
 ]

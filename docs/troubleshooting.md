@@ -64,7 +64,7 @@ A token FCM refused is dropped and asked for again, and the request goes once mo
 
 ## FCM answered 429, 500, 502 or 503
 
-**Cause:** the quota is used up, or FCM is unavailable. The kinds are `QuotaExceeded`, `ServerError` and `ServerUnavailable`. The first and the last carry a `retry_after()` when FCM says how long to wait; a `502` whose body is not JSON asks for thirty seconds, as PHP's SDK answers.
+**Cause:** the quota is used up, or FCM is unavailable. The kinds are `QuotaExceeded`, `ServerError` and `ServerUnavailable`. The first and the last carry a `retry_after()` when FCM says how long to wait. A `502` whose reply is not JSON, by its `Content-Type`, gets PHP's SDK's own sentence, and asks for thirty seconds when its `Retry-After` gives no wait.
 
 **Fix:** wait for `retry_after()` and send again. The channel reports each refusal of a token as an event and the send succeeds, so the queue does not retry the notification, queued or not. To send again, keep the notification and send it once the wait has passed.
 
