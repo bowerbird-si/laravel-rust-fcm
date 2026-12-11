@@ -26,7 +26,7 @@ use support::{Server, Step, app, app_without_server, taken};
 fn with_other_targets() -> FcmMessage {
     FcmMessage::new()
         .notification(Notification::new().title("title"))
-        .custom(json!({ "token": "another-device", "condition": "'a' in topics" }))
+        .custom(json!({ "token": "another-device", "condition": "'a' in topics", "fid": "an-installation" }))
 }
 
 /// The route's topic is where the message goes, whatever target its custom options name: PHP sends to
@@ -46,7 +46,9 @@ async fn the_topic_a_notifiable_is_routed_to_wins_over_the_message() {
             let message = requests[0].json()["message"].clone();
             assert_eq!(message["topic"], "news");
             assert!(
-                message.get("token").is_none() && message.get("condition").is_none(),
+                message.get("token").is_none()
+                    && message.get("condition").is_none()
+                    && message.get("fid").is_none(),
                 "{message}"
             );
             assert_eq!(message["notification"]["title"], "title");
