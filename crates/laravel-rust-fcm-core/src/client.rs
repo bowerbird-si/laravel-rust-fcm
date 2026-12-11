@@ -421,15 +421,16 @@ impl<T: Transport> Client<T> {
     }
 
     /// FCM answers [`UNAUTHORIZED`] when it refuses the access token a request carried: one that expired
-    /// early, or that was revoked. The token is forgotten, and each request that got the refusal is sent
-    /// once more with the next token the endpoint gives: FCM took nothing from the first attempt, so no
-    /// message is delivered twice, and a request is on the wire at most twice.
+    /// early, or that was revoked. The token is forgotten and asked for again. When the endpoint gives
+    /// another one, each request that got the refusal is sent once more with it: FCM took nothing from
+    /// the first attempt, so no message is delivered twice, and a request is on the wire at most twice.
+    /// When it gives the same token again, or none, the request is not repeated and the refusal is
+    /// reported.
     ///
     /// A `401` for the Apple or the web push credentials is not about the token ([`refuses_token`]):
-    /// the token stays and the refusal is reported. When the endpoint gives the same token again, the
-    /// request is not repeated, and that token is forgotten as well. A token refused again on the
-    /// second attempt is forgotten too, and its refusal is reported. The package cannot tell a token
-    /// the endpoint gives again from a new one: the next send carries it.
+    /// the token stays and the refusal is reported. A token FCM refuses again on the second attempt is
+    /// forgotten too, and its refusal is reported. The package cannot tell a token the endpoint gives
+    /// again from a new one: the next send carries it.
     async fn again_after_a_refused_token(
         &self,
         batch: &[(Value, MessageTarget)],
@@ -692,7 +693,8 @@ fn settle(
 /// That one is not about the token, which stays.
 ///
 /// A body past the size cap is not read: the `401` is taken for a refusal of the token, so the token
-/// is asked for again and the request goes once more.
+/// is forgotten and asked for again. The request that got it goes once more only when the endpoint
+/// gives another token.
 ///
 /// A caller that carries its own requests asks the token endpoint again when this holds.
 #[must_use]
