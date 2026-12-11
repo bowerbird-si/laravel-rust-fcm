@@ -6,9 +6,9 @@ There is one for every parser of untrusted input, and each has a seed corpus com
 
 | Target | Input | What it checks |
 | --- | --- | --- |
-| `fcm_reply` | A status (two bytes), the value of `Retry-After` up to a line feed, and a reply's body | `SendError::from_reply` and `read_reply`. A failure of a status that fixes its kind is of that kind whatever the body says; a wait is read only for `429`, `502` and `503`; the failure's words are the reply's, or the sentence PHP writes for an HTML page from a gateway; a send's reply is read only from a status under `400`, within the size cap, as one JSON object or list, and comes back unchanged. |
-| `token_reply` | A status (two bytes) and the token endpoint's body | `read_token_reply`. A token is read only from status 200 and a body that holds a non-empty `access_token` and an `expires_in`, and comes back unchanged. |
-| `message_payload` | JSON, read as an `FcmMessage` | `payload`, `validate` and `to_token`: the processors that add the two APNs fields run over options of any shape. What comes out is one JSON object; a message refused one way is refused the other; a multicast's target replaces every other at the end, and writing a message again changes nothing. |
+| `fcm_reply` | A status (two bytes), the value of `Retry-After` up to a line feed, and a reply's body | `SendError::from_reply` and `read_reply`. A failure of a status that fixes its kind is of that kind whatever the body says, a `3xx` included; a wait is read only for `429`, `502` and `503`; the failure's words are the reply's, or the sentence PHP writes for an HTML page from a gateway; a body past the size cap is neither quoted nor parsed; a send's reply is read only from a `2xx`, within the cap, as one JSON object or list, and comes back unchanged. |
+| `token_reply` | A status (two bytes) and the token endpoint's body | `read_token_reply`. A token is read only from status 200, a body within the cap, an `access_token` in the bearer syntax of RFC 6750 and no longer than 4 KiB, and an `expires_in`; the token comes back unchanged and the lifetime is capped at a day. |
+| `message_payload` | JSON, read as an `FcmMessage` | `payload`, `validate`, `to_token` and `to_topic`: the processors that add the two APNs fields run over options of any shape. What comes out is one JSON object; a message refused one way is refused the other; a multicast's token and a route's topic each replace every other target, and writing a message again changes nothing. |
 | `service_account` | The text of a key file | `ServiceAccount::from_json`. A key is read only when it says it is a service account and its project id follows Google's rule; the project read back is the file's own; `Debug` never holds the key's own text. |
 
 Run each from the repository root, with AddressSanitizer. libFuzzer adds each input it finds to the
@@ -28,17 +28,33 @@ cargo +nightly fuzz run service_account -- "$WORK/corpus/service_account" -max_t
 Linux x86_64, rustc 1.102.0-nightly (5f4effd57 2026-11-13), cargo-fuzz 0.13.2, AddressSanitizer,
 `-max_total_time=120`, two build jobs.
 
-| Target | Date | Executions | Edges covered | Features | Corpus inputs | Result |
+The last runs are on commit `96dad4b`, after the release gate's fixes:
+
+| Target | Time, UTC, 11 December 2026 | Executions | Edges covered | Features | Corpus inputs | Result |
 | --- | --- | ---: | ---: | ---: | ---: | --- |
-| `fcm_reply` | 11 December 2026 | 1,308,726 | 2,190 | 9,308 | 2,020 | No crash |
-| `token_reply` | 11 December 2026 | 4,148,635 | 1,530 | 7,673 | 1,905 | No crash |
-| `message_payload` | 11 December 2026 | 6,013,382 | 2,484 | 8,572 | 2,586 | No crash |
-| `service_account` | 11 December 2026 | 2,562,382 | 3,117 | 9,247 | 1,627 | No crash |
+| `fcm_reply` | 13:47 | 1,237,929 | 2,161 | 9,661 | 1,953 | No crash |
+| `token_reply` | 13:49 | 3,992,808 | 1,590 | 8,079 | 1,885 | No crash |
+| `message_payload` | 13:56 | 4,668,347 | 2,498 | 8,675 | 2,539 | No crash |
+| `service_account` | 13:58 | 3,158,828 | 3,132 | 9,113 | 1,761 | No crash |
 
-All four ran on the working tree of 11 December 2026 that the commits of that day record. No package
-code changed after the runs.
+`message_payload` and `service_account` ran on `96dad4b` itself. `fcm_reply` and `token_reply` ran
+on the package code of `96dad4b` as it stood before one rename they do not reach: the size of the key
+in `credentials.rs` is read with `bit_width`, where it was read with the `bits` of the release before,
+and the number is the same. No package code changed after these runs.
 
-These runs follow two fixes the targets' own writing led to:
+The first runs of the day, on the tree the first release candidate `c0d6260` records, found nothing
+either: `fcm_reply` 1,308,726, `token_reply` 4,148,635, `message_payload` 6,013,382 and
+`service_account` 2,562,382 executions.
+
+The oracles changed with the package between the two:
+
+- `fcm_reply` took a reply from any status under 400 for a success, as the package did. Both read a
+  success from a `2xx` only now, and the oracle checks that a body past the cap is not quoted.
+- `token_reply` took any non-empty token and any lifetime. Both read the bearer syntax, the length and
+  the cap on the lifetime now; two seeds carry a token with a line feed and a lifetime that never ends.
+- `message_payload` checks that the topic of a route leaves no other target, as `to_topic` does.
+
+## What the targets' own writing led to
 
 - `retry_after` read `1e300` seconds with `Duration::from_secs_f64`, which panics on a value too large
   for a `Duration`, and `http_date` multiplied a year and an hour read from the header without a check.
@@ -46,11 +62,7 @@ These runs follow two fixes the targets' own writing led to:
 - Two targets stopped on an assertion of the oracle, not of the package. `service_account` flagged
   the text of a key that the input had put in the account's email as well, which `Debug` shows on
   purpose: the oracle now leaves such a line alone. `fcm_reply` indexed a map by a missing key and
-  panicked on its own seed `{"error":{}}`: the oracle reads the field with `get`. Both ran again from
-  their seeds after the fix, and their runs above are the second ones.
+  panicked on its own seed `{"error":{}}`: the oracle reads the field with `get`.
 
-The first `service_account` run of the day stopped after 836,877 executions on the oracle's
-assertion. It found nothing in the package, and the table does not count it.
-
-The committed seeds are the ones written for the targets: 24 for `fcm_reply`, 11 for `token_reply`,
+The committed seeds are the ones written for the targets: 24 for `fcm_reply`, 13 for `token_reply`,
 9 for `message_payload` and 9 for `service_account`. The runs above each started from a copy of them.
