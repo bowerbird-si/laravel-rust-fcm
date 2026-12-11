@@ -73,7 +73,9 @@ pub enum MessageField {
     Topic,
     /// `condition`.
     Condition,
-    /// `notification`.
+    /// The data. PHP's `data(null)` throws, in `data()` itself: this one is the port's own.
+    Data,
+    /// `notification`. PHP's `notification()` takes no `null`: this one is the port's own.
     Notification,
     /// The Android options, `android`.
     Android,
@@ -182,9 +184,9 @@ impl FcmMessage {
     }
 
     /// Empties a field. PHP's `name()`, `token()`, `topic()`, `condition()`, `android()` and `ios()`
-    /// take `null` for that; the setters here take a value. The data and the custom options are
-    /// emptied with [`data`](Self::data) and [`custom`](Self::custom) given nothing, as PHP's
-    /// `data([])` and `custom([])` empty them.
+    /// take `null` for that; the setters here take a value. The other fields are the port's own way of
+    /// emptying them: PHP's `notification()`, `data()` and `custom()` throw on `null`, and empty the
+    /// field with `[]` only for the last two.
     #[must_use]
     pub fn clear(mut self, field: MessageField) -> Self {
         match field {
@@ -192,6 +194,7 @@ impl FcmMessage {
             MessageField::Token => self.token = None,
             MessageField::Topic => self.topic = None,
             MessageField::Condition => self.condition = None,
+            MessageField::Data => self.data = Map::new(),
             MessageField::Notification => self.notification = None,
             MessageField::Android => self = self.option("android", Value::Null),
             MessageField::Ios => self = self.option("apns", Value::Null),
@@ -371,6 +374,7 @@ mod tests {
             .token("token")
             .topic("topic")
             .condition("condition")
+            .data([("a", "b")])
             .notification(crate::Notification::new().title("title"))
             .android(json!({ "priority": "high" }))
             .ios(json!({ "a": 1 }))
@@ -380,6 +384,7 @@ mod tests {
             .clear(MessageField::Name)
             .clear(MessageField::Topic)
             .clear(MessageField::Condition)
+            .clear(MessageField::Data)
             .clear(MessageField::Android);
         assert_eq!(
             message.to_value(),
