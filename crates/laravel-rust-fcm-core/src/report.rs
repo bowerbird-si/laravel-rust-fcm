@@ -291,21 +291,27 @@ pub(crate) fn has_reason(errors: &Value, reason: &str) -> bool {
 
 /// Replaces the secret in every string of a value, the names of an object's members included, and in a
 /// number, a boolean or a null that spells it: a reply can quote a token anywhere, and a token can be
-/// digits or a word. What is not a string becomes one.
+/// digits or a word. What is not a string becomes one. A string whose quote, written back, spells the
+/// token is not shown at all.
 pub(crate) fn redact(value: &mut Value, secret: &str) {
-    let muted = |text: &str| {
-        if text.contains(secret) {
-            Some(text.replace(secret, "[not shown]"))
+    let hush = |text: &str| {
+        let quiet = if text.contains(secret) {
+            text.replace(secret, "[not shown]")
         } else {
-            None
+            text.to_owned()
+        };
+        // Written back, the letter of an escape can start the token with what follows it, as the `t`
+        // of `\t` does before what was a tab and the rest of the token.
+        if (quiet.contains(['"', '\\']) || quiet.chars().any(char::is_control))
+            && Value::String(quiet.clone()).to_string().contains(secret)
+        {
+            String::from("[not shown]")
+        } else {
+            quiet
         }
     };
     match value {
-        Value::String(text) => {
-            if let Some(quiet) = muted(text) {
-                *text = quiet;
-            }
-        }
+        Value::String(text) => *text = hush(text),
         Value::Number(number) => {
             if number.to_string().contains(secret) {
                 *value = Value::String("[not shown]".to_owned());
@@ -327,7 +333,7 @@ pub(crate) fn redact(value: &mut Value, secret: &str) {
                 .iter_mut()
                 .map(|(name, field)| {
                     redact(field, secret);
-                    (muted(name).unwrap_or_else(|| name.clone()), field.clone())
+                    (hush(name), field.clone())
                 })
                 .collect();
             *fields = redacted;
@@ -811,5 +817,21 @@ mod tests {
 
         assert!(names_reason(&untyped, "SENDER_ID_MISMATCH"));
         assert!(!has_reason(&untyped, "SENDER_ID_MISMATCH"));
+    }
+
+    #[test]
+    fn the_letter_of_an_escape_does_not_spell_the_token_with_what_follows() {
+        // The text of the reply has the token: the `t` of `\t`, then the rest. What was parsed has a
+        // tab and the rest, so nothing in it is the token to take out.
+        let token = "tttttttttttttttttttttttt";
+        let mut failure = SendError::new(
+            SendErrorKind::MessagingError,
+            format!(r#"{{"note":"\t{}"}}"#, &token[1..]),
+        );
+        assert!(failure.message().contains(token));
+
+        failure.without(&[token]);
+
+        assert_eq!(failure.message(), r#"{"note":"[not shown]"}"#);
     }
 }
