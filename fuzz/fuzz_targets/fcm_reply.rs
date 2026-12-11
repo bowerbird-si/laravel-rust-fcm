@@ -17,9 +17,10 @@ use serde_json::Value;
 const NOW: u64 = 1_767_225_600;
 /// The words of a failure that are the package's own. No content type comes with a reply here, so a
 /// `502` is always a gateway's page.
-const OWN_WORDS: [&str; 2] = [
+const OWN_WORDS: [&str; 3] = [
     "the reply is longer than 64 KiB",
     "The server encountered a temporary error and could not complete your request.",
+    "[not shown]",
 ];
 
 fuzz_target!(|input: &[u8]| {
@@ -123,7 +124,17 @@ fuzz_target!(|input: &[u8]| {
             _ => unreachable!("a messaging failure stays one"),
         };
         assert!(!quiet.message().contains(secret), "the token is still in the message");
-        assert!(!holds(&quiet.errors(), secret), "the token is still in the reply's JSON");
+        // The name of the kind is the package's own word, and can hold the token by chance.
+        if !format!("{:?}", error.kind()).contains(secret) {
+            assert!(!format!("{quiet:?}").contains(secret), "the token is in the failure's Debug");
+        }
+        assert!(
+            !serde_json::to_string(quiet.errors()).is_ok_and(|written| written.contains(secret)),
+            "the token is in the reply's JSON as it is written"
+        );
+        if !error.message().contains(secret) {
+            assert_eq!(quiet.message(), error.message(), "a message without the token changed");
+        }
         assert_eq!(quiet.kind(), error.kind(), "the kind changed");
         assert_eq!(quiet.retry_after(), error.retry_after(), "the wait changed");
         assert_eq!(quiet.is_invalid_token(), error.is_invalid_token(), "the invalid-token words changed");
@@ -133,9 +144,11 @@ fuzz_target!(|input: &[u8]| {
             "the reason changed"
         );
         if let Some(value) = &json {
+            // As the package writes it, and only so, can a reply spell the token: an escape's letter
+            // with what follows it.
             assert_eq!(
                 quotes_token(value, &[secret]),
-                holds(value, secret),
+                serde_json::to_string(value).is_ok_and(|written| written.contains(secret)),
                 "a reply that quotes the token was read another way"
             );
         }
@@ -194,17 +207,3 @@ fn first_word(body: &[u8]) -> Option<&str> {
     None
 }
 
-/// Whether a value holds the secret: in a string, in a number, in a boolean or a null, or in the name
-/// of a member. Read here, apart from the package.
-fn holds(value: &Value, secret: &str) -> bool {
-    match value {
-        Value::String(text) => text.contains(secret),
-        Value::Number(number) => number.to_string().contains(secret),
-        Value::Bool(flag) => if *flag { "true" } else { "false" }.contains(secret),
-        Value::Null => "null".contains(secret),
-        Value::Array(items) => items.iter().any(|item| holds(item, secret)),
-        Value::Object(fields) => fields
-            .iter()
-            .any(|(name, field)| name.contains(secret) || holds(field, secret)),
-    }
-}
