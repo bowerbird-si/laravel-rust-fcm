@@ -1,0 +1,13 @@
+{
+    "name": "bowerbird-si/laravel-rust-fcm-conformance",
+    "description": "The PHP oracle for laravel-rust-fcm's conformance fixtures.",
+    "type": "project",
+    "license": "MIT",
+    "require": {
+        "php": "^8.4",
+        "laravel-notification-channels/fcm": "6.2.0"
+    },
+    "config": {
+        "sort-packages": true
+    }
+}
