@@ -61,6 +61,32 @@ impl Default for FcmMessage {
     }
 }
 
+/// A field of a message, for [`FcmMessage::clear`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum MessageField {
+    /// `name`.
+    Name,
+    /// `token`.
+    Token,
+    /// `topic`.
+    Topic,
+    /// `condition`.
+    Condition,
+    /// `data`.
+    Data,
+    /// Every custom option.
+    Custom,
+    /// `notification`.
+    Notification,
+    /// The Android options, `android`.
+    Android,
+    /// The Apple options, `apns`.
+    Ios,
+    /// The web push options, `webpush`.
+    Webpush,
+}
+
 impl FcmMessage {
     /// A message with nothing set. PHP: `FcmMessage::create()`.
     #[must_use]
@@ -68,7 +94,9 @@ impl FcmMessage {
         Self::default()
     }
 
-    /// Sets the message's name, which FCM uses for analytics. PHP: `FcmMessage::name()`.
+    /// Sets the message's name. PHP: `FcmMessage::name()`. FCM documents `name` as a field of its reply
+    /// and ignores one it is sent; the label analytics groups by is `fcm_options.analytics_label`.
+    /// [`clear`](Self::clear) empties it again.
     #[must_use]
     pub fn name(mut self, name: impl Into<String>) -> Self {
         self.name = Some(name.into());
@@ -157,6 +185,25 @@ impl FcmMessage {
         self
     }
 
+    /// Empties a field. PHP's `name()`, `token()`, `topic()`, `condition()`, `data()`, `custom()`,
+    /// `android()` and `ios()` take `null` for that; the setters here take a value.
+    #[must_use]
+    pub fn clear(mut self, field: MessageField) -> Self {
+        match field {
+            MessageField::Name => self.name = None,
+            MessageField::Token => self.token = None,
+            MessageField::Topic => self.topic = None,
+            MessageField::Condition => self.condition = None,
+            MessageField::Data => self.data = Map::new(),
+            MessageField::Custom => self.custom = Value::Object(Map::new()),
+            MessageField::Notification => self.notification = None,
+            MessageField::Android => self = self.option("android", Value::Null),
+            MessageField::Ios => self = self.option("apns", Value::Null),
+            MessageField::Webpush => self = self.option("webpush", Value::Null),
+        }
+        self
+    }
+
     /// The topic set with [`topic`](Self::topic), when there is one.
     #[must_use]
     pub fn topic_name(&self) -> Option<&str> {
@@ -173,8 +220,9 @@ impl FcmMessage {
     ///
     /// # Errors
     ///
-    /// [`Error::NotAnObject`] when `custom()`, `android()`, `ios()` or `webpush()` was given a value that is
-    /// not a JSON object.
+    /// [`Error::NotAnObject`] when `custom()` was given a value that is not a JSON object. What
+    /// `android()`, `ios()` and `webpush()` were given is written as it stands, as PHP's `custom()` writes
+    /// it: the two APNs fields are then added as the PHP pipeline adds them.
     pub fn to_value(&self) -> Result<Value, Error> {
         let empty = Map::new();
         // PHP has one type for lists and for maps, so an empty list is the empty array `custom()` starts with.
@@ -233,7 +281,7 @@ fn optional(text: &Option<String>) -> Value {
 mod tests {
     use serde_json::json;
 
-    use super::FcmMessage;
+    use super::{FcmMessage, MessageField};
     use crate::Error;
 
     #[test]
@@ -278,13 +326,15 @@ mod tests {
                 .to_value(),
             Err(Error::NotAnObject("custom"))
         );
-        // An option of another shape is PHP's to send as it stands.
+        // An option of another shape is PHP's to send as it stands: FCM refuses it there.
         assert_eq!(
-            FcmMessage::new()
-                .android(json!("high"))
-                .to_value()
-                .expect("a valid message"),
-            json!({"android": "high"})
+            FcmMessage::new().android(json!("high")).to_value(),
+            Ok(json!({ "android": "high" }))
+        );
+        // `null` and an empty list are left out, as PHP's `array_filter` does.
+        assert_eq!(
+            FcmMessage::new().android(json!(null)).ios(json!([])).to_value(),
+            Ok(json!({}))
         );
     }
 
@@ -316,5 +366,39 @@ mod tests {
             serde_json::from_str::<FcmMessage>(&stored).expect("it reads back"),
             message
         );
+    }
+
+    #[test]
+    fn a_field_is_emptied_as_a_null_argument_is_in_php() {
+        let message = FcmMessage::new()
+            .name("name")
+            .token("token")
+            .topic("topic")
+            .condition("condition")
+            .data([("a", "b")])
+            .notification(crate::Notification::new().title("title"))
+            .android(json!({ "priority": "high" }))
+            .ios(json!({ "a": 1 }));
+
+        let message = message
+            .clear(MessageField::Name)
+            .clear(MessageField::Topic)
+            .clear(MessageField::Condition)
+            .clear(MessageField::Data)
+            .clear(MessageField::Android);
+        assert_eq!(
+            message.to_value(),
+            Ok(json!({"token": "token", "notification": {"title": "title"}, "apns": {"a": 1}}))
+        );
+
+        let message = message.clear(MessageField::Custom);
+        assert_eq!(
+            message.to_value(),
+            Ok(json!({"token": "token", "notification": {"title": "title"}}))
+        );
+        let message = message
+            .clear(MessageField::Notification)
+            .clear(MessageField::Token);
+        assert_eq!(message.to_value(), Ok(json!({})));
     }
 }

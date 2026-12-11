@@ -47,8 +47,8 @@ pub use config::{ConfigError, Credentials, FcmConfig, Sender};
 pub use laravel::notification::Receives;
 pub use laravel_rust_fcm_core::{
     CONCURRENT_REQUESTS, Client, Error, FCM_ENDPOINT, FCM_SCOPE, FcmMessage, MAX_RESPONSE_BYTES,
-    MessageTarget, MulticastSendReport, Notification, SendError, SendErrorKind, SendReport, TOKEN_ENDPOINT,
-    TOKENS_PER_REQUEST, TargetKind,
+    MessageField, MessageTarget, MulticastSendReport, Notification, NotificationField, SendError,
+    SendErrorKind, SendReport, TOKEN_ENDPOINT, TOKENS_PER_REQUEST, TargetKind,
 };
 pub use provider::FcmServiceProvider;
 pub use service::{Fcm, FcmClient};

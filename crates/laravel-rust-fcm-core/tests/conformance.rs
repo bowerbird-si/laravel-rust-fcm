@@ -66,29 +66,18 @@ fn notifications_match_php() {
     let mut replayed = 0;
     for case in group(NOTIFICATION) {
         replayed += 1;
-        // PHP's notification is three nullable strings, and `null` empties one. The port sets a field or
-        // leaves it out.
-        let mut fields = [None, None, None];
+        // PHP's `title()`, `body()` and `image()` take `null` to empty a field: each call is applied
+        // as PHP applies it, with `clear` for a `null`.
+        let mut notification = laravel_rust_fcm_core::Notification::new();
         for (name, value) in case.input["create"].as_object().into_iter().flatten() {
-            set_notification(&mut fields, name, value);
+            notification = set_notification(notification, name, value);
         }
         for call in case.input["calls"].as_array().into_iter().flatten() {
-            set_notification(
-                &mut fields,
+            notification = set_notification(
+                notification,
                 call[0].as_str().expect("a call names a method"),
                 &call[1],
             );
-        }
-        let [title, body, image] = fields;
-        let mut notification = laravel_rust_fcm_core::Notification::new();
-        if let Some(title) = title {
-            notification = notification.title(title);
-        }
-        if let Some(body) = body {
-            notification = notification.body(body);
-        }
-        if let Some(image) = image {
-            notification = notification.image(image);
         }
         let written = notification.to_value().to_string();
 
@@ -102,15 +91,29 @@ fn notifications_match_php() {
     assert_eq!(replayed, 13);
 }
 
-/// `[title, body, image]`, each set to its text or to nothing.
-fn set_notification(fields: &mut [Option<String>; 3], name: &str, value: &Value) {
-    let index = match name {
-        "title" => 0,
-        "body" => 1,
-        "image" => 2,
+/// One constructor argument or fluent call: the field is set to its text, or emptied.
+fn set_notification(
+    notification: laravel_rust_fcm_core::Notification,
+    name: &str,
+    value: &Value,
+) -> laravel_rust_fcm_core::Notification {
+    use laravel_rust_fcm_core::NotificationField;
+
+    let field = match name {
+        "title" => NotificationField::Title,
+        "body" => NotificationField::Body,
+        "image" => NotificationField::Image,
         other => panic!("a case names the notification argument {other:?}"),
     };
-    fields[index] = value.as_str().map(str::to_owned);
+    let Some(text) = value.as_str() else {
+        return notification.clear(field);
+    };
+    match name {
+        "title" => notification.title(text),
+        "body" => notification.body(text),
+        // The name was checked above.
+        _ => notification.image(text),
+    }
 }
 
 /// `wire.json`: the request the PHP pipeline puts on the wire, per message shape and target.

@@ -19,8 +19,8 @@ pub enum Error {
     /// `Kreait\Firebase\Exception\Messaging\InvalidArgument`.
     #[error("no registration tokens provided")]
     NoRegistrationTokens,
-    /// `custom`, `android`, `ios` or a section of `apns` was given a value that is not a JSON object. In PHP
-    /// the same message is a `TypeError`, or an error that is not caught.
+    /// `custom`, or a section of `apns`, was given a value that is not a JSON object. In PHP the same
+    /// message is a `TypeError`, or an error that is not caught.
     #[error("`{0}` must be a JSON object")]
     NotAnObject(&'static str),
     /// A value of `data` is not a string. In PHP the same message is a `TypeError`.

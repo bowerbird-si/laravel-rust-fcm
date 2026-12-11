@@ -25,6 +25,18 @@ pub struct Notification {
     image: Option<String>,
 }
 
+/// A field of a notification, for [`Notification::clear`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum NotificationField {
+    /// `title`.
+    Title,
+    /// `body`.
+    Body,
+    /// `image`.
+    Image,
+}
+
 impl Notification {
     /// A notification with nothing set. PHP: `new Notification()` and `Notification::create()`.
     #[must_use]
@@ -50,6 +62,18 @@ impl Notification {
     #[must_use]
     pub fn image(mut self, image: impl Into<String>) -> Self {
         self.image = Some(image.into());
+        self
+    }
+
+    /// Empties a field. PHP's `title()`, `body()` and `image()` take `null` for that; the setters here
+    /// take a value.
+    #[must_use]
+    pub fn clear(mut self, field: NotificationField) -> Self {
+        match field {
+            NotificationField::Title => self.title = None,
+            NotificationField::Body => self.body = None,
+            NotificationField::Image => self.image = None,
+        }
         self
     }
 
@@ -83,6 +107,20 @@ mod tests {
         let notification = Notification::new().image("image").title("0").body("body");
         assert_eq!(notification.to_value(), json!({"body": "body", "image": "image"}));
         assert_eq!(Notification::new().to_value(), json!({}));
+    }
+
+    #[test]
+    fn a_field_is_emptied_as_a_null_argument_is_in_php() {
+        let notification = Notification::new()
+            .title("title")
+            .body("body")
+            .clear(super::NotificationField::Title);
+
+        assert_eq!(notification.to_value(), json!({"body": "body"}));
+        assert_eq!(
+            notification.clear(super::NotificationField::Body).to_value(),
+            json!({})
+        );
     }
 
     #[test]

@@ -11,8 +11,8 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use laravel_rust_fcm_core::{
-    Client, Endpoints, FcmMessage, HttpRequest, HttpResponse, Notification, ServiceAccount, Transport,
-    TransportError,
+    Client, Endpoints, FcmMessage, HttpRequest, HttpResponse, MessageField, Notification, ServiceAccount,
+    Transport, TransportError,
 };
 use serde_json::{Map, Value};
 
@@ -95,63 +95,48 @@ pub fn expected(case: &Case, differences: &Value) -> Value {
 }
 
 /// The message a case describes: `create` holds the named constructor arguments and `calls` the fluent
-/// calls. `None` when PHP throws on it before it has a message: a data value that is not a string, a string
-/// that is not UTF-8, or a notification that is not one.
+/// calls, each applied as PHP applies it. `None` when PHP throws on it before it has a message: a data
+/// value that is not a string, a string that is not UTF-8, or a notification that is not one.
 pub fn message(spec: &Value) -> Option<FcmMessage> {
-    // PHP's `name()`, `token()`, `topic()` and `condition()` take `null` to empty the field, and each field
-    // is written in a place of its own whatever the order of the calls. The port sets a field or leaves it
-    // out, so the last value of each is applied at the end.
-    let mut fields = [const { None }; 4];
     let mut message = FcmMessage::new();
     for (method, value) in spec["create"].as_object().into_iter().flatten() {
-        message = apply(message, &mut fields, method, value)?;
+        message = apply(message, method, value)?;
     }
     for call in spec["calls"].as_array().into_iter().flatten() {
         message = apply(
             message,
-            &mut fields,
             call[0].as_str().expect("a call names a method"),
             call.get(1).expect("a call has one argument"),
         )?;
-    }
-    for (index, last) in fields.into_iter().enumerate() {
-        if let Some(Some(text)) = last {
-            message = match index {
-                0 => message.name(text),
-                1 => message.token(text),
-                2 => message.topic(text),
-                _ => message.condition(text),
-            };
-        }
     }
 
     Some(message)
 }
 
 /// One constructor argument or fluent call.
-fn apply(
-    message: FcmMessage,
-    fields: &mut [Option<Option<String>>; 4],
-    method: &str,
-    value: &Value,
-) -> Option<FcmMessage> {
+fn apply(message: FcmMessage, method: &str, value: &Value) -> Option<FcmMessage> {
+    // PHP's setters take `null` to empty a field: the port's `clear` is what does that here. A `null`
+    // given to `custom()` is kept, as PHP keeps it and then fails to write the message.
+    if value.is_null() {
+        return Some(match method {
+            "custom" => message.custom(Value::Null),
+            "name" => message.clear(MessageField::Name),
+            "token" => message.clear(MessageField::Token),
+            "topic" => message.clear(MessageField::Topic),
+            "condition" => message.clear(MessageField::Condition),
+            "data" => message.clear(MessageField::Data),
+            "android" => message.clear(MessageField::Android),
+            "ios" => message.clear(MessageField::Ios),
+            // PHP's `notification()` takes no `null`: it throws before it has a message.
+            "notification" => return None,
+            other => panic!("a case empties {other:?}"),
+        });
+    }
     Some(match method {
-        "name" => {
-            fields[0] = Some(text(value));
-            message
-        }
-        "token" => {
-            fields[1] = Some(text(value));
-            message
-        }
-        "topic" => {
-            fields[2] = Some(text(value));
-            message
-        }
-        "condition" => {
-            fields[3] = Some(text(value));
-            message
-        }
+        "name" => message.name(text(value)?),
+        "token" => message.token(text(value)?),
+        "topic" => message.topic(text(value)?),
+        "condition" => message.condition(text(value)?),
         "data" => message.data(pairs(value)?),
         "custom" => message.custom(value.clone()),
         "android" => message.android(resolve(value)?),
