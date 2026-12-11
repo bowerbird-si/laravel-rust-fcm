@@ -6,7 +6,6 @@
 
 use laravel_rust_fcm_core::{payload, target_of, to_token, validate};
 use libfuzzer_sys::fuzz_target;
-use serde_json::Value;
 
 fuzz_target!(|input: &[u8]| {
     let Ok(message) = serde_json::from_slice::<laravel_rust_fcm_core::FcmMessage>(input) else {
@@ -25,6 +24,15 @@ fuzz_target!(|input: &[u8]| {
     assert_eq!(sent["token"], "a-device-token");
     assert!(sent.get("topic").is_none() && sent.get("condition").is_none());
     assert_eq!(target_of(&sent).value(), "a-device-token");
+
+    // The topic a notifiable is routed to replaces every other target as well.
+    let routed = laravel_rust_fcm_core::to_topic(&prepared, "news");
+    assert_eq!(routed["topic"], "news");
+    assert!(
+        routed.get("token").is_none() && routed.get("condition").is_none(),
+        "another target survived the route"
+    );
+    assert_eq!(target_of(&routed).value(), "news");
 
     // Writing it again changes nothing.
     assert_eq!(to_token(&sent, "a-device-token").expect("it prepares again"), sent);
