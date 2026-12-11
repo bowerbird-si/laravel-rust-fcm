@@ -12,7 +12,7 @@ use std::time::Duration;
 use laravel_rust_fcm_core::{
     CONCURRENT_REQUESTS, Client, Error, FcmMessage, HttpRequest, HttpResponse, MAX_RESPONSE_BYTES,
     MAX_TOKEN_LIFETIME, Notification, SendError, SendErrorKind, TOKENS_PER_REQUEST, TargetKind, Transport,
-    TransportError, read_reply, read_token_reply, refuses_token, to_topic,
+    TransportError, read_reply, read_token_reply, refuses_token, to_token, to_topic,
 };
 use support::{Carrier, Reply, Script, TOKEN_URL, frozen_time, service_account};
 
@@ -561,13 +561,27 @@ async fn a_topic_send_goes_to_that_topic_whatever_the_message_names() {
         to_topic(&serde_json::Value::Null, "news"),
         serde_json::json!({ "topic": "news" })
     );
+    // `fid` is a target of FCM's too: it is left out as well.
+    assert_eq!(
+        to_topic(
+            &serde_json::json!({ "fid": "an-installation", "token": "a" }),
+            "news"
+        ),
+        serde_json::json!({ "topic": "news" })
+    );
+    let sent = to_token(
+        &serde_json::json!({ "fid": "an-installation", "topic": "news" }),
+        "a",
+    )
+    .expect("prepared");
+    assert!(sent.get("fid").is_none() && sent.get("topic").is_none(), "{sent}");
 
     let script = Script::new(vec![support::taken()]);
     let client = frozen_client(&script, Arc::new(Mutex::new(1_000_000)));
-    // A message whose custom options name two other targets.
+    // A message whose custom options name three other targets.
     let message = FcmMessage::new()
         .notification(Notification::new().title("title"))
-        .custom(serde_json::json!({ "token": "another-device", "condition": "'a' in topics" }));
+        .custom(serde_json::json!({ "token": "another-device", "condition": "'a' in topics", "fid": "an-installation" }));
 
     client.send_to_topic(&message, "news").await.expect("sent");
     client

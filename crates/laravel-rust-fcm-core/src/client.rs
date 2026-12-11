@@ -567,16 +567,17 @@ pub fn to_token(message: &Value, token: &str) -> Result<Value, Error> {
     Ok(payload)
 }
 
-/// The message with this topic as its only target: `token` and `condition` are left out, and a `topic`
-/// the message names gives way to this one where it stands. PHP's `withChangedTarget()`, which it runs
-/// for a device token. The topic channel of `laravel-rust-fcm` runs this after the message was written,
-/// for the topic a notifiable is routed to: nothing among the message's custom options then sends it
-/// anywhere else.
+/// The message with this topic as its only target: `token`, `condition` and `fid` are left out, and a
+/// `topic` the message names gives way to this one where it stands. PHP's `withChangedTarget()`, which
+/// it runs for a device token. The topic channel of `laravel-rust-fcm` runs this after the message was
+/// written, for the topic a notifiable is routed to: no other target the message's options name is
+/// left for the wire. What FCM makes of a message that names several is FCM's, and not asked.
 #[must_use]
 pub fn to_topic(message: &Value, topic: &str) -> Value {
     let mut fields = message.as_object().cloned().unwrap_or_default();
     fields.remove("token");
     fields.remove("condition");
+    fields.remove("fid");
     fields.insert("topic".into(), Value::String(topic.to_owned()));
 
     Value::Object(fields)
@@ -609,7 +610,7 @@ fn with_target(message: &Value, token: &str) -> Value {
         .as_object()
         .unwrap_or(&empty)
         .iter()
-        .filter(|(name, _)| !matches!(name.as_str(), "condition" | "token" | "topic"))
+        .filter(|(name, _)| !matches!(name.as_str(), "condition" | "token" | "topic" | "fid"))
         .map(|(name, value)| (name.clone(), value.clone()))
         .collect();
     fields.insert("token".into(), Value::String(token.into()));
