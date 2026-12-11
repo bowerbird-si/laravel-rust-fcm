@@ -5,9 +5,13 @@
     "license": "MIT",
     "require": {
         "php": "^8.4",
+        "illuminate/events": "13.46.0",
+        "illuminate/notifications": "13.46.0",
+        "kreait/laravel-firebase": "7.3.0",
         "laravel-notification-channels/fcm": "6.2.0"
     },
     "config": {
-        "sort-packages": true
+        "sort-packages": true,
+        "platform-check": false
     }
 }

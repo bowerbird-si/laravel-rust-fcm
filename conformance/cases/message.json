@@ -1,0 +1,147 @@
+{
+    "cases": [
+        { "id": "message:create:empty" },
+        {
+            "id": "message:create:all-arguments",
+            "create": {
+                "name": "name",
+                "token": "token",
+                "topic": "topic",
+                "condition": "'news' in topics && 'sports' in topics",
+                "data": { "a": "b" },
+                "custom": { "android": { "notification": { "color": "#0A0A0A" } } },
+                "notification": { "$notification": { "title": "title", "body": "body", "image": "image" } }
+            }
+        },
+        {
+            "id": "message:create:notification-only",
+            "create": { "notification": { "$notification": { "title": "title" } } }
+        },
+        {
+            "id": "message:create:null-arguments",
+            "create": { "name": null, "token": null, "topic": null, "condition": null, "data": null, "custom": null, "notification": null }
+        },
+        {
+            "id": "message:create:falsy-arguments",
+            "create": {
+                "name": "0",
+                "token": "",
+                "topic": "0",
+                "condition": "",
+                "data": [],
+                "custom": { "apns": [] },
+                "notification": { "$notification": { "title": "0", "body": "", "image": null } }
+            }
+        },
+        { "id": "message:create:notification-as-array", "create": { "notification": { "title": "title" } } },
+        { "id": "message:name:set", "calls": [ [ "name", "name" ] ] },
+        { "id": "message:name:empty-string", "calls": [ [ "name", "" ] ] },
+        { "id": "message:name:zero-string", "calls": [ [ "name", "0" ] ] },
+        { "id": "message:name:replaced", "calls": [ [ "name", "first" ], [ "name", "second" ] ] },
+        { "id": "message:name:unset", "calls": [ [ "name", "name" ], [ "name", null ] ] },
+        { "id": "message:token:set", "calls": [ [ "token", "token" ] ] },
+        { "id": "message:token:zero-string", "calls": [ [ "token", "0" ] ] },
+        { "id": "message:topic:set", "calls": [ [ "topic", "topic" ] ] },
+        { "id": "message:condition:set", "calls": [ [ "condition", "'news' in topics && 'sports' in topics" ] ] },
+        {
+            "id": "message:target:all-three",
+            "calls": [ [ "token", "token" ], [ "topic", "topic" ], [ "condition", "condition" ] ]
+        },
+        { "id": "message:data:set", "calls": [ [ "data", { "a": "b" } ] ] },
+        { "id": "message:data:replaced", "calls": [ [ "data", { "a": "b" } ], [ "data", { "c": "d", "e": "f" } ] ] },
+        { "id": "message:data:empty", "calls": [ [ "data", { "a": "b" } ], [ "data", [] ] ] },
+        { "id": "message:data:zero-string-values", "calls": [ [ "data", { "a": "0", "b": "" } ] ] },
+        { "id": "message:data:non-string-value", "calls": [ [ "data", { "a": 1 } ] ] },
+        { "id": "message:data:non-string-after-strings", "calls": [ [ "data", { "a": "b", "c": true } ] ] },
+        { "id": "message:data:integer-keys", "calls": [ [ "data", { "0": "a", "1": "b" } ] ] },
+        {
+            "id": "message:custom:set",
+            "calls": [ [ "name", "name" ], [ "custom", { "notification": { "title": "title" } } ] ]
+        },
+        { "id": "message:custom:replaced", "calls": [ [ "custom", { "a": 1 } ], [ "custom", { "b": 2 } ] ] },
+        { "id": "message:custom:overrides-token", "calls": [ [ "token", "t1" ], [ "custom", { "token": "t2" } ] ] },
+        {
+            "id": "message:custom:overrides-notification",
+            "calls": [
+                [ "notification", { "$notification": { "title": "title" } } ],
+                [ "custom", { "notification": { "title": "other" } } ]
+            ]
+        },
+        {
+            "id": "message:custom:after-notification",
+            "calls": [
+                [ "notification", { "$notification": { "title": "title" } } ],
+                [ "custom", { "android": { "notification": { "color": "#000000" } } } ]
+            ]
+        },
+        {
+            "id": "message:custom:falsy-values",
+            "calls": [
+                [
+                    "custom",
+                    {
+                        "false": false,
+                        "zero": 0,
+                        "zero-float": 0.0,
+                        "empty": "",
+                        "zero-string": "0",
+                        "list": [],
+                        "none": null,
+                        "true": true,
+                        "zero-point-zero": "0.0",
+                        "one": 1
+                    }
+                ]
+            ]
+        },
+        { "id": "message:custom:empty", "calls": [ [ "custom", { "a": 1 } ], [ "custom", [] ] ] },
+        {
+            "id": "message:android:set",
+            "calls": [
+                [ "notification", { "$notification": { "title": "title", "body": "body" } } ],
+                [ "android", { "notification": { "channel_id": "channel_id" } } ]
+            ]
+        },
+        { "id": "message:ios:set", "calls": [ [ "ios", { "payload": { "aps": { "sound": "sound" } } } ] ] },
+        {
+            "id": "message:android:keeps-the-others",
+            "calls": [
+                [ "custom", { "meta": { "a": 1 } } ],
+                [ "android", { "notification": { "color": "#000000" } } ]
+            ]
+        },
+        { "id": "message:android:replaces-its-own", "calls": [ [ "android", { "a": 1 } ], [ "android", { "b": 2 } ] ] },
+        {
+            "id": "message:android:keeps-its-place",
+            "calls": [
+                [ "custom", { "android": { "notification": { "color": "#000000" } }, "meta": { "a": 1 } } ],
+                [ "android", { "notification": { "channel_id": "channel_id" } } ]
+            ]
+        },
+        { "id": "message:android:empty", "calls": [ [ "android", { "a": 1 } ], [ "android", [] ] ] },
+        { "id": "message:ios:replaces-its-own", "calls": [ [ "ios", { "a": 1 } ], [ "ios", { "b": 2 } ] ] },
+        { "id": "message:android:null-custom", "create": { "custom": null }, "calls": [ [ "android", { "a": 1 } ] ] },
+        { "id": "message:ios:null-custom", "create": { "custom": null }, "calls": [ [ "ios", { "a": 1 } ] ] },
+        { "id": "message:notification:set", "calls": [ [ "notification", { "$notification": { "title": "title" } } ] ] },
+        { "id": "message:notification:empty", "calls": [ [ "notification", { "$notification": {} } ] ] },
+        {
+            "id": "message:notification:replaced",
+            "calls": [ [ "notification", { "$notification": { "title": "first" } } ], [ "notification", { "$notification": { "body": "second" } } ] ]
+        },
+        { "id": "message:notification:unset", "calls": [ [ "notification", { "$notification": { "title": "title" } } ], [ "notification", null ] ] },
+        {
+            "id": "message:readme-example",
+            "create": { "notification": { "$notification": { "title": "Account Activated", "body": "Your account has been activated.", "image": "https://example.com/url-to-image-here.png" } } },
+            "calls": [
+                [ "data", { "data1": "value", "data2": "value2" } ],
+                [
+                    "custom",
+                    {
+                        "android": { "notification": { "color": "#0A0A0A", "sound": "default" }, "fcm_options": { "analytics_label": "analytics" } },
+                        "apns": { "payload": { "aps": { "sound": "default" } }, "fcm_options": { "analytics_label": "analytics" } }
+                    }
+                ]
+            ]
+        }
+    ]
+}

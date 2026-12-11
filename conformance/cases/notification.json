@@ -1,0 +1,17 @@
+{
+    "cases": [
+        { "id": "notification:create:empty" },
+        { "id": "notification:create:all-arguments", "create": { "title": "title", "body": "body", "image": "image" } },
+        { "id": "notification:create:image-only", "create": { "image": "https://example.com/image.png" } },
+        { "id": "notification:create:falsy-arguments", "create": { "title": "0", "body": "", "image": "0" } },
+        { "id": "notification:title:set", "calls": [ [ "title", "title" ] ] },
+        { "id": "notification:body:set", "calls": [ [ "body", "body" ] ] },
+        { "id": "notification:image:set", "calls": [ [ "image", "image" ] ] },
+        { "id": "notification:title:empty-string", "create": { "title": "title" }, "calls": [ [ "title", "" ] ] },
+        { "id": "notification:body:zero-string", "calls": [ [ "body", "0" ] ] },
+        { "id": "notification:title:replaced", "calls": [ [ "title", "first" ], [ "title", "second" ] ] },
+        { "id": "notification:title:unset", "calls": [ [ "title", "title" ], [ "title", null ] ] },
+        { "id": "notification:order", "create": { "body": "body" }, "calls": [ [ "image", "image" ], [ "title", "title" ] ] },
+        { "id": "notification:multiline", "calls": [ [ "title", "Line one\nLine two \"quoted\" ünïcødé" ] ] }
+    ]
+}

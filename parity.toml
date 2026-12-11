@@ -11,19 +11,26 @@ url = "https://github.com/laravel-notification-channels/fcm"
 
 [environment]
 # The normative PHP environment, pinned by digest. Fixtures generated elsewhere are not committed.
-image = "dunglas/frankenphp:1.13.1-php8.4-bookworm@sha256:433c1d21d37e256069cd65fbb475cc0d2f75240e49a20584712bbe155b033814"
-php = "8.4"
+image = "dunglas/frankenphp:1.13.1-php8.5-bookworm@sha256:0e36938ef0ec00d872c1cbadecf3fdcea15e445b9d86e0f2fc8ab07ed17686de"
+php = "8.5"
 
 [environment.packages]
+"illuminate/events" = "13.46.0"
+"illuminate/notifications" = "13.46.0"
+"kreait/firebase-php" = "8.8.0"
+"kreait/laravel-firebase" = "7.3.0"
 "laravel-notification-channels/fcm" = "6.2.0"
 
 [regenerate]
-setup = "install-php-extensions @composer >/dev/null"
+# The oracle signs a JWT and reads multibyte strings: both extensions are made sure of here.
+setup = "install-php-extensions @composer mbstring openssl >/dev/null"
 command = "conformance/generate.sh"
 outputs = ["conformance/fixtures"]
+hand_maintained = ["conformance/fixtures/differences.json"]
 
 [fixtures]
-count = 0
+# The counting rule is in conformance/README.md. The Go port follows this set with `kit parity sync`.
+count = 183
 source = "self"
 
 [parity]

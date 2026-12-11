@@ -1,0 +1,89 @@
+{
+    "cases": [
+        {
+            "id": "channel:send:one-token",
+            "route": "token",
+            "clients": {
+                "default": {
+                    "send_multicast": [
+                        { "items": [ { "target": "token", "result": { "name": "projects/conformance-synthetic-project/messages/1" } } ] }
+                    ]
+                }
+            }
+        },
+        { "id": "channel:send:route-null", "route": null },
+        { "id": "channel:send:route-empty-array", "route": [] },
+        { "id": "channel:send:route-empty-string", "route": "", "clients": { "default": { "send_multicast": [ { "every": "success" } ] } } },
+        { "id": "channel:send:route-two-tokens", "route": [ "token-a", "token-b" ], "clients": { "default": { "send_multicast": [ { "every": "success" } ] } } },
+        { "id": "channel:send:route-empty-string-among-tokens", "route": [ "", "token" ], "clients": { "default": { "send_multicast": [ { "every": "success" } ] } } },
+        { "id": "channel:send:no-route-method", "notifiable": "routeless" },
+        {
+            "id": "channel:send:custom-client",
+            "route": "token",
+            "message": { "client": "custom" },
+            "clients": { "default": {}, "custom": { "send_multicast": [ { "every": "success" } ] } }
+        },
+        {
+            "id": "channel:send:message-has-its-own-target",
+            "route": "token",
+            "message": { "calls": [ [ "token", "on-the-message" ], [ "topic", "topic" ] ] },
+            "clients": { "default": { "send_multicast": [ { "every": "success" } ] } }
+        },
+        {
+            "id": "channel:send:one-failure",
+            "route": [ "token-a", "token-b" ],
+            "clients": {
+                "default": {
+                    "send_multicast": [
+                        {
+                            "items": [
+                                { "target": "token-a", "result": { "name": "projects/conformance-synthetic-project/messages/1" } },
+                                { "target": "token-b", "error": { "class": "NotFound", "message": "The message could not be delivered." } }
+                            ]
+                        }
+                    ]
+                }
+            }
+        },
+        {
+            "id": "channel:send:two-failures",
+            "route": [ "token-a", "token-b" ],
+            "clients": {
+                "default": {
+                    "send_multicast": [
+                        {
+                            "items": [
+                                { "target": "token-a", "error": { "class": "NotFound", "message": "gone" } },
+                                { "target": "token-b", "error": { "class": "MessagingError", "message": "Test error" } }
+                            ]
+                        }
+                    ]
+                }
+            }
+        },
+        { "id": "channel:send:exactly-500-tokens", "route": { "$tokens": 500 }, "clients": { "default": { "send_multicast": [ { "every": "success" } ] } } },
+        { "id": "channel:send:501-tokens", "route": { "$tokens": 501 }, "clients": { "default": { "send_multicast": [ { "every": "success" }, { "every": "success" } ] } } },
+        {
+            "id": "channel:send:failures-in-two-chunks",
+            "route": { "$tokens": 501 },
+            "clients": {
+                "default": {
+                    "send_multicast": [
+                        { "every": "success", "failures": { "0": { "class": "NotFound", "message": "gone" } } },
+                        { "every": "success", "failures": { "0": { "class": "SenderIdMismatch", "message": "other project" } } }
+                    ]
+                }
+            }
+        },
+        {
+            "id": "channel:send:client-throws",
+            "route": "token",
+            "clients": { "default": { "send_multicast": [ { "throws": { "class": "InvalidArgument", "message": "No registration tokens provided" } } ] } }
+        },
+        {
+            "id": "channel:send:client-throws-a-non-messaging-exception",
+            "route": "token",
+            "clients": { "default": { "send_multicast": [ { "throws": { "class": "FirebaseInvalidArgumentException", "message": "'from' is a reserved word and can not be used as a key in FCM data payloads" } } ] } }
+        }
+    ]
+}

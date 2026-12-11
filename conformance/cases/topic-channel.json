@@ -1,0 +1,109 @@
+{
+    "cases": [
+        {
+            "id": "topic-channel:send:anonymous-route",
+            "notifiable": "anonymous",
+            "route": "news",
+            "clients": { "default": { "send": [ { "returns": { "name": "projects/conformance-synthetic-project/messages/1" } } ] } }
+        },
+        {
+            "id": "topic-channel:send:anonymous-route-overrides-message-topic",
+            "notifiable": "anonymous",
+            "route": "news",
+            "message": { "calls": [ [ "topic", "sports" ] ] },
+            "clients": { "default": { "send": [ { "returns": { "name": "projects/conformance-synthetic-project/messages/1" } } ] } }
+        },
+        {
+            "id": "topic-channel:send:message-topic",
+            "notifiable": "model",
+            "message": { "calls": [ [ "topic", "sports" ] ] },
+            "clients": { "default": { "send": [ { "returns": { "name": "projects/conformance-synthetic-project/messages/1" } } ] } }
+        },
+        {
+            "id": "topic-channel:send:message-topic-beside-a-token",
+            "notifiable": "model",
+            "message": { "calls": [ [ "topic", "sports" ], [ "token", "token" ] ] },
+            "clients": { "default": { "send": [ { "returns": { "name": "projects/conformance-synthetic-project/messages/1" } } ] } }
+        },
+        {
+            "id": "topic-channel:send:custom-client",
+            "notifiable": "anonymous",
+            "route": "breaking-news",
+            "message": { "client": "custom" },
+            "clients": { "default": {}, "custom": { "send": [ { "returns": { "name": "projects/conformance-synthetic-project/messages/2" } } ] } }
+        },
+        { "id": "topic-channel:send:anonymous-without-route", "notifiable": "anonymous", "route": null },
+        { "id": "topic-channel:send:model-without-topic", "notifiable": "model" },
+        { "id": "topic-channel:send:anonymous-route-empty-string", "notifiable": "anonymous", "route": "" },
+        { "id": "topic-channel:send:anonymous-route-zero-string", "notifiable": "anonymous", "route": "0" },
+        { "id": "topic-channel:send:model-route-method-ignored", "notifiable": "topic-routed" },
+        { "id": "topic-channel:send:message-topic-zero-string", "notifiable": "model", "message": { "calls": [ [ "topic", "0" ] ] } },
+        {
+            "id": "topic-channel:send:failure-dispatches-event",
+            "notifiable": "anonymous",
+            "route": "error-topic",
+            "clients": { "default": { "send": [ { "throws": { "class": "MessagingError", "message": "Test error" } } ] } }
+        },
+        {
+            "id": "topic-channel:send:failure-not-found",
+            "notifiable": "anonymous",
+            "route": "error-topic",
+            "clients": { "default": { "send": [ { "throws": { "class": "NotFound", "message": "Requested entity was not found." } } ] } }
+        },
+        {
+            "id": "topic-channel:send:failure-sender-id-mismatch",
+            "notifiable": "anonymous",
+            "route": "error-topic",
+            "clients": { "default": { "send": [ { "throws": { "class": "SenderIdMismatch", "message": "SenderId mismatch" } } ] } }
+        },
+        {
+            "id": "topic-channel:send:failure-quota-exceeded",
+            "notifiable": "anonymous",
+            "route": "error-topic",
+            "clients": { "default": { "send": [ { "throws": { "class": "QuotaExceeded", "message": "Quota exceeded", "retry_after_seconds": 120 } } ] } }
+        },
+        {
+            "id": "topic-channel:send:failure-invalid-message",
+            "notifiable": "anonymous",
+            "route": "error-topic",
+            "clients": { "default": { "send": [ { "throws": { "class": "InvalidMessage", "message": "Invalid argument" } } ] } }
+        },
+        {
+            "id": "topic-channel:send:failure-authentication-error",
+            "notifiable": "anonymous",
+            "route": "error-topic",
+            "clients": { "default": { "send": [ { "throws": { "class": "AuthenticationError", "message": "Permission denied" } } ] } }
+        },
+        {
+            "id": "topic-channel:send:failure-server-unavailable",
+            "notifiable": "anonymous",
+            "route": "error-topic",
+            "clients": { "default": { "send": [ { "throws": { "class": "ServerUnavailable", "message": "Unavailable", "retry_after_seconds": 30 } } ] } }
+        },
+        {
+            "id": "topic-channel:send:failure-api-connection",
+            "notifiable": "anonymous",
+            "route": "error-topic",
+            "clients": { "default": { "send": [ { "throws": { "class": "ApiConnectionFailed", "message": "Unable to connect to the API: cURL error 7" } } ] } }
+        },
+        {
+            "id": "topic-channel:send:failure-server-error",
+            "notifiable": "anonymous",
+            "route": "error-topic",
+            "clients": { "default": { "send": [ { "throws": { "class": "ServerError", "message": "Internal error" } } ] } }
+        },
+        {
+            "id": "topic-channel:send:failure-invalid-argument",
+            "notifiable": "anonymous",
+            "route": "error-topic",
+            "clients": { "default": { "send": [ { "throws": { "class": "InvalidArgument", "message": "The given message is missing a target" } } ] } }
+        },
+        {
+            "id": "topic-channel:send:non-messaging-exception-escapes",
+            "notifiable": "anonymous",
+            "route": "error-topic",
+            "clients": { "default": { "send": [ { "throws": { "class": "FirebaseInvalidArgumentException", "message": "'from' is a reserved word and can not be used as a key in FCM data payloads" } } ] } }
+        },
+        { "id": "topic-channel:send:returns-an-empty-array", "notifiable": "anonymous", "route": "news", "clients": { "default": { "send": [ { "returns": [] } ] } } }
+    ]
+}

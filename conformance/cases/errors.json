@@ -1,0 +1,293 @@
+{
+    "cases": [
+        {
+            "id": "errors:send:400-not-a-valid-token",
+            "op": "send",
+            "message": { "calls": [ [ "token", "token" ] ] },
+            "reply": {
+                "status": 400,
+                "headers": { "Content-Type": "application/json; charset=UTF-8" },
+                "body": "{\"error\":{\"code\":400,\"message\":\"The registration token is not a valid FCM registration token.\",\"status\":\"INVALID_ARGUMENT\",\"details\":[{\"@type\":\"type.googleapis.com/google.firebase.fcm.v1.FcmError\",\"errorCode\":\"INVALID_ARGUMENT\"}]}}"
+            }
+        },
+        {
+            "id": "errors:send:400-unknown-field",
+            "op": "send",
+            "message": { "calls": [ [ "token", "token" ] ] },
+            "reply": {
+                "status": 400,
+                "body": "{\"error\":{\"code\":400,\"message\":\"Invalid JSON payload received. Unknown name \\\"titel\\\": Cannot find field.\",\"status\":\"INVALID_ARGUMENT\",\"details\":[{\"@type\":\"type.googleapis.com/google.protobuf.BadRequest\",\"fieldViolations\":[{\"field\":\"message.notification\",\"description\":\"Invalid JSON payload received. Unknown name \\\"titel\\\": Cannot find field.\"}]}]}}"
+            }
+        },
+        {
+            "id": "errors:send:400-not-json",
+            "op": "send",
+            "message": { "calls": [ [ "token", "token" ] ] },
+            "reply": { "status": 400, "headers": { "Content-Type": "text/html" }, "body": "<html><body>Bad request</body></html>" }
+        },
+        {
+            "id": "errors:send:400-plain-error",
+            "op": "send",
+            "message": { "calls": [ [ "token", "token" ] ] },
+            "reply": { "status": 400, "body": "{\"error\":\"plain\"}" }
+        },
+        {
+            "id": "errors:send:400-message-is-not-a-string",
+            "op": "send",
+            "message": { "calls": [ [ "token", "token" ] ] },
+            "reply": { "status": 400, "body": "{\"error\":{\"code\":400,\"message\":{\"nested\":true}}}" }
+        },
+        {
+            "id": "errors:send:400-empty-body",
+            "op": "send",
+            "message": { "calls": [ [ "token", "token" ] ] },
+            "reply": { "status": 400, "body": "" }
+        },
+        {
+            "id": "errors:send:401",
+            "op": "send",
+            "message": { "calls": [ [ "token", "token" ] ] },
+            "reply": {
+                "status": 401,
+                "body": "{\"error\":{\"code\":401,\"message\":\"Request had invalid authentication credentials. Expected OAuth 2 access token, login cookie or other valid authentication credential.\",\"status\":\"UNAUTHENTICATED\"}}"
+            }
+        },
+        {
+            "id": "errors:send:403",
+            "op": "send",
+            "message": { "calls": [ [ "token", "token" ] ] },
+            "reply": {
+                "status": 403,
+                "body": "{\"error\":{\"code\":403,\"message\":\"Permission denied on resource project conformance-synthetic-project.\",\"status\":\"PERMISSION_DENIED\"}}"
+            }
+        },
+        {
+            "id": "errors:send:403-sender-id-mismatch-detail",
+            "op": "send",
+            "message": { "calls": [ [ "token", "token" ] ] },
+            "reply": {
+                "status": 403,
+                "body": "{\"error\":{\"code\":403,\"message\":\"Permission denied on resource project conformance-synthetic-project.\",\"status\":\"PERMISSION_DENIED\",\"details\":[{\"@type\":\"type.googleapis.com/google.firebase.fcm.v1.FcmError\",\"errorCode\":\"SENDER_ID_MISMATCH\"}]}}"
+            }
+        },
+        {
+            "id": "errors:send:403-sender-id-mismatch-message",
+            "op": "send",
+            "message": { "calls": [ [ "token", "token" ] ] },
+            "reply": { "status": 403, "body": "{\"error\":{\"code\":403,\"message\":\"SenderId mismatch\",\"status\":\"PERMISSION_DENIED\"}}" }
+        },
+        {
+            "id": "errors:send:404",
+            "op": "send",
+            "message": { "calls": [ [ "token", "token" ] ] },
+            "reply": { "status": 404, "body": "{\"error\":{\"code\":404,\"message\":\"Requested entity was not found.\",\"status\":\"NOT_FOUND\"}}" }
+        },
+        {
+            "id": "errors:send:409",
+            "op": "send",
+            "message": { "calls": [ [ "token", "token" ] ] },
+            "reply": { "status": 409, "body": "{\"error\":{\"code\":409,\"message\":\"The operation was aborted.\",\"status\":\"ABORTED\"}}" }
+        },
+        {
+            "id": "errors:send:410",
+            "op": "send",
+            "message": { "calls": [ [ "token", "token" ] ] },
+            "reply": { "status": 410, "body": "{\"error\":{\"code\":410,\"message\":\"Gone\",\"status\":\"\"}}" }
+        },
+        {
+            "id": "errors:send:429",
+            "op": "send",
+            "message": { "calls": [ [ "token", "token" ] ] },
+            "reply": { "status": 429, "headers": { "Retry-After": "30" }, "body": "{\"error\":{\"code\":429,\"message\":\"Quota exceeded.\",\"status\":\"RESOURCE_EXHAUSTED\"}}" }
+        },
+        {
+            "id": "errors:send:429-retry-after-date",
+            "op": "send",
+            "message": { "calls": [ [ "token", "token" ] ] },
+            "reply": { "status": 429, "headers": { "Retry-After": "Thu, 01 Jan 2026 00:02:00 GMT" }, "body": "{\"error\":{\"code\":429,\"message\":\"Quota exceeded.\",\"status\":\"RESOURCE_EXHAUSTED\"}}" }
+        },
+        {
+            "id": "errors:send:429-retry-after-invalid",
+            "op": "send",
+            "message": { "calls": [ [ "token", "token" ] ] },
+            "reply": { "status": 429, "headers": { "Retry-After": "soon" }, "body": "{\"error\":{\"code\":429,\"message\":\"Quota exceeded.\",\"status\":\"RESOURCE_EXHAUSTED\"}}" }
+        },
+        {
+            "id": "errors:send:429-without-retry-after",
+            "op": "send",
+            "message": { "calls": [ [ "token", "token" ] ] },
+            "reply": { "status": 429, "body": "{\"error\":{\"code\":429,\"message\":\"Quota exceeded.\",\"status\":\"RESOURCE_EXHAUSTED\"}}" }
+        },
+        {
+            "id": "errors:send:500",
+            "op": "send",
+            "message": { "calls": [ [ "token", "token" ] ] },
+            "reply": { "status": 500, "body": "{\"error\":{\"code\":500,\"message\":\"Internal error encountered.\",\"status\":\"INTERNAL\"}}" }
+        },
+        {
+            "id": "errors:send:502-json",
+            "op": "send",
+            "message": { "calls": [ [ "token", "token" ] ] },
+            "reply": { "status": 502, "headers": { "Content-Type": "application/json; charset=UTF-8" }, "body": "{\"error\":{\"code\":502,\"message\":\"Bad gateway\",\"status\":\"INTERNAL\"}}" }
+        },
+        {
+            "id": "errors:send:502-html",
+            "op": "send",
+            "message": { "calls": [ [ "token", "token" ] ] },
+            "reply": { "status": 502, "headers": { "Content-Type": "text/html", "Retry-After": "45" }, "body": "<html><body>502 Bad Gateway</body></html>" }
+        },
+        {
+            "id": "errors:send:502-html-without-retry-after",
+            "op": "send",
+            "message": { "calls": [ [ "token", "token" ] ] },
+            "reply": { "status": 502, "headers": { "Content-Type": "text/html" }, "body": "<html><body>502 Bad Gateway</body></html>" }
+        },
+        {
+            "id": "errors:send:503",
+            "op": "send",
+            "message": { "calls": [ [ "token", "token" ] ] },
+            "reply": { "status": 503, "headers": { "Retry-After": "120" }, "body": "{\"error\":{\"code\":503,\"message\":\"The service is currently unavailable.\",\"status\":\"UNAVAILABLE\"}}" }
+        },
+        {
+            "id": "errors:send:200-not-json",
+            "op": "send",
+            "message": { "calls": [ [ "token", "token" ] ] },
+            "reply": { "status": 200, "body": "not json" }
+        },
+        {
+            "id": "errors:send:204-empty-body",
+            "op": "send",
+            "message": { "calls": [ [ "token", "token" ] ] },
+            "reply": { "status": 204, "body": "" }
+        },
+        {
+            "id": "errors:send:network-error",
+            "op": "send",
+            "message": { "calls": [ [ "token", "token" ] ] },
+            "reply": { "network_error": "cURL error 7: Failed to connect to fcm.googleapis.com port 443 after 10 ms: Connection refused" }
+        },
+        {
+            "id": "errors:send:request-error-without-a-response",
+            "op": "send",
+            "message": { "calls": [ [ "token", "token" ] ] },
+            "reply": { "request_error": "cURL error 18: transfer closed with outstanding read data remaining" }
+        },
+        {
+            "id": "errors:multicast:mixed-success-and-not-found",
+            "op": "send_multicast",
+            "tokens": [ "token-a", "token-b" ],
+            "message": { "calls": [ [ "notification", { "$notification": { "title": "title" } } ] ] },
+            "replies": [
+                { "status": 200, "body": "{\"name\":\"projects/conformance-synthetic-project/messages/1\"}" },
+                { "status": 404, "body": "{\"error\":{\"code\":404,\"message\":\"Requested entity was not found.\",\"status\":\"NOT_FOUND\"}}" }
+            ]
+        },
+        {
+            "id": "errors:multicast:invalid-token",
+            "op": "send_multicast",
+            "tokens": [ "token" ],
+            "message": { "calls": [ [ "token", "on-the-message" ] ] },
+            "reply": {
+                "status": 400,
+                "body": "{\"error\":{\"code\":400,\"message\":\"The registration token is not a valid FCM registration token.\",\"status\":\"INVALID_ARGUMENT\"}}"
+            }
+        },
+        {
+            "id": "errors:multicast:unknown-tokens",
+            "op": "send_multicast",
+            "tokens": [ "token-a", "token-b" ],
+            "message": { "calls": [ [ "data", { "a": "b" } ] ] },
+            "replies": [
+                { "status": 404, "body": "{\"error\":{\"code\":404,\"message\":\"Requested entity was not found.\",\"status\":\"NOT_FOUND\"}}" },
+                { "status": 403, "body": "{\"error\":{\"code\":403,\"message\":\"SenderId mismatch\",\"status\":\"PERMISSION_DENIED\"}}" }
+            ]
+        },
+        {
+            "id": "errors:multicast:network-error",
+            "op": "send_multicast",
+            "tokens": [ "token-a", "token-b" ],
+            "message": { "calls": [ [ "data", { "a": "b" } ] ] },
+            "reply": { "network_error": "cURL error 7: Failed to connect to fcm.googleapis.com port 443 after 10 ms: Connection refused" }
+        },
+        {
+            "id": "errors:multicast:quota-exceeded",
+            "op": "send_multicast",
+            "tokens": [ "token" ],
+            "message": { "calls": [ [ "data", { "a": "b" } ] ] },
+            "reply": { "status": 429, "headers": { "Retry-After": "30" }, "body": "{\"error\":{\"code\":429,\"message\":\"Quota exceeded.\",\"status\":\"RESOURCE_EXHAUSTED\"}}" }
+        },
+        {
+            "id": "errors:multicast:server-unavailable",
+            "op": "send_multicast",
+            "tokens": [ "token" ],
+            "message": { "calls": [ [ "data", { "a": "b" } ] ] },
+            "reply": { "status": 503, "headers": { "Retry-After": "120" }, "body": "{\"error\":{\"code\":503,\"message\":\"The service is currently unavailable.\",\"status\":\"UNAVAILABLE\"}}" }
+        },
+        {
+            "id": "errors:channel:one-token-not-found",
+            "op": "channel",
+            "route": "token",
+            "message": { "calls": [ [ "notification", { "$notification": { "title": "title" } } ] ] },
+            "reply": { "status": 404, "body": "{\"error\":{\"code\":404,\"message\":\"Requested entity was not found.\",\"status\":\"NOT_FOUND\"}}" }
+        },
+        {
+            "id": "errors:channel:two-tokens-one-fails",
+            "op": "channel",
+            "route": [ "token-a", "token-b" ],
+            "message": { "calls": [ [ "data", { "a": "b" } ] ] },
+            "replies": [
+                { "status": 200, "body": "{\"name\":\"projects/conformance-synthetic-project/messages/1\"}" },
+                { "status": 403, "body": "{\"error\":{\"code\":403,\"message\":\"SenderId mismatch\",\"status\":\"PERMISSION_DENIED\"}}" }
+            ]
+        },
+        {
+            "id": "errors:channel:all-sent",
+            "op": "channel",
+            "route": [ "token-a", "token-b" ],
+            "message": { "calls": [ [ "data", { "a": "b" } ] ] },
+            "reply": { "status": 200, "body": "{\"name\":\"projects/conformance-synthetic-project/messages/1\"}" }
+        },
+        {
+            "id": "errors:channel:empty-token-in-the-route",
+            "op": "channel",
+            "route": [ "", "token" ],
+            "message": { "calls": [ [ "data", { "a": "b" } ] ] },
+            "reply": { "status": 200, "body": "{\"name\":\"projects/conformance-synthetic-project/messages/1\"}" }
+        },
+        {
+            "id": "errors:channel:only-an-empty-token",
+            "op": "channel",
+            "route": [ "" ],
+            "message": { "calls": [ [ "data", { "a": "b" } ] ] },
+            "reply": { "status": 200, "body": "{\"name\":\"projects/conformance-synthetic-project/messages/1\"}" }
+        },
+        {
+            "id": "errors:topic-channel:not-found",
+            "op": "topic_channel",
+            "route": "news",
+            "message": { "calls": [ [ "notification", { "$notification": { "title": "title" } } ] ] },
+            "reply": { "status": 404, "body": "{\"error\":{\"code\":404,\"message\":\"Requested entity was not found.\",\"status\":\"NOT_FOUND\"}}" }
+        },
+        {
+            "id": "errors:topic-channel:sent",
+            "op": "topic_channel",
+            "route": "news",
+            "message": { "calls": [ [ "notification", { "$notification": { "title": "title" } } ] ] },
+            "reply": { "status": 200, "body": "{\"name\":\"projects/conformance-synthetic-project/messages/1\"}" }
+        },
+        {
+            "id": "errors:topic-channel:network-error",
+            "op": "topic_channel",
+            "route": "news",
+            "message": { "calls": [ [ "notification", { "$notification": { "title": "title" } } ] ] },
+            "reply": { "network_error": "cURL error 7: Failed to connect to fcm.googleapis.com port 443 after 10 ms: Connection refused" }
+        },
+        {
+            "id": "errors:topic-channel:reserved-data-key",
+            "op": "topic_channel",
+            "route": "news",
+            "message": { "calls": [ [ "data", { "from": "x" } ] ] },
+            "reply": { "status": 200, "body": "{\"name\":\"projects/conformance-synthetic-project/messages/1\"}" }
+        }
+    ]
+}

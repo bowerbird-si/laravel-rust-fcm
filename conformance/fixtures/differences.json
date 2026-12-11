@@ -1,0 +1,11 @@
+{
+    "format_version": 1,
+    "cases": {
+        "message:data:integer-keys": {
+            "because": "PHP has one type for lists and for maps: keys that are whole numbers make `data` a JSON list, which FCM refuses. The port keeps them as the object keys they are.",
+            "out": {
+                "to_array": "{\"data\":{\"0\":\"a\",\"1\":\"b\"}}"
+            }
+        }
+    }
+}
