@@ -27,7 +27,8 @@ with a control character in it, or a lifetime that never ends.
   nor the assertion: an occurrence is replaced by `[not shown]`, in the name of a member of a JSON
   object as in its value, in a number, a boolean or a null as in a string, and in a JSON escape. A
   reply quoted whole is rewritten from what was parsed whenever its text holds the token or an escape,
-  because parsing alone drops a member that is named twice. A success that quotes the token is not
+  because parsing alone drops a member that is named twice. A string whose quote, written back, spells
+  the token is not shown: the letter of an escape can start it. A success that quotes the token is not
   patched: none of it is the result, the report holds an object that says so, and `is_withheld()` holds.
 - The words that call a token invalid, and the reason that says a device is not registered, are read
   from the reply as it arrived, before anything is left out of it.

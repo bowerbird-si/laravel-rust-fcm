@@ -127,8 +127,11 @@ message.
   `a_json_reply_quoted_whole_does_not_repeat_the_token_in_any_spelling`). A message that is the reply
   quoted whole is kept as it came only when it holds neither the token nor an escape; otherwise it is
   parsed, left out and written back, so a member named twice and a number written another way cannot
-  hide the token (`a_member_named_twice_does_not_hide_the_token`). The secrets are taken out longest
-  first. `is_invalid_token` is read when the failure is made, from the message as it arrived, and
+  hide the token (`a_member_named_twice_does_not_hide_the_token`). A string, or the name of a member,
+  whose quote written back spells the token is not shown at all: the `t` of `\t` can start the token
+  before its rest, after a tab in what was parsed
+  (`the_letter_of_an_escape_does_not_spell_the_token_with_what_follows`). The secrets are taken out
+  longest first. `is_invalid_token` is read when the failure is made, from the message as it arrived, and
   `is_unregistered_token` in `with_errors`, from the reply as it arrived
   (`the_words_that_call_a_token_invalid_are_read_as_the_message_arrived`,
   `a_token_that_spells_a_reason_does_not_hide_it`). The same is done for the words of a transport that
