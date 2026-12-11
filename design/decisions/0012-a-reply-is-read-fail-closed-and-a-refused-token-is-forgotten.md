@@ -26,9 +26,10 @@ with a control character in it, or a lifetime that never ends.
 - A failure and the words of a transport that failed repeat neither the token the requests carried
   nor the assertion: an occurrence is replaced by `[not shown]`, in the name of a member of a JSON
   object as in its value, in a number, a boolean or a null as in a string, and in a JSON escape. A
-  reply quoted whole is rewritten from what was parsed whenever its text holds the token or an escape,
-  because parsing alone drops a member that is named twice. A string whose quote, written back, spells
-  the token is not shown: the letter of an escape can start it. A success that quotes the token is not
+  reply quoted whole is read as the text it is, in one pass for every token, so that only what holds
+  one changes. A string that spells the token as it is written, with the letter of an escape, is not
+  shown; `quotes_token` reads a success the same way, and `Debug` of a failure writes the message as
+  it is. A success that quotes the token is not
   patched: none of it is the result, the report holds an object that says so, and `is_withheld()` holds.
 - The words that call a token invalid, and the reason that says a device is not registered, are read
   from the reply as it arrived, before anything is left out of it.

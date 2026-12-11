@@ -125,13 +125,17 @@ message.
   in its value, in a number, a boolean or a null as in a string, and in a JSON escape as spelled out
   (`SendError::without`, `a_failure_does_not_repeat_the_token_it_was_sent_with`,
   `a_json_reply_quoted_whole_does_not_repeat_the_token_in_any_spelling`). A message that is the reply
-  quoted whole is kept as it came only when it holds neither the token nor an escape; otherwise it is
-  parsed, left out and written back, so a member named twice and a number written another way cannot
-  hide the token (`a_member_named_twice_does_not_hide_the_token`). A string, or the name of a member,
-  whose quote written back spells the token is not shown at all: the `t` of `\t` can start the token
-  before its rest, after a tab in what was parsed
-  (`the_letter_of_an_escape_does_not_spell_the_token_with_what_follows`). The secrets are taken out
-  longest first. `is_invalid_token` is read when the failure is made, from the message as it arrived, and
+  quoted whole is read as the text it is, in one pass for every token: a string as it was written and
+  as it decodes, a number as it was written. Only what holds a token changes, so a member named twice,
+  the spacing and the spelling of a number stay, and a number JSON cannot hold does not stop the
+  reading (`a_member_named_twice_does_not_hide_the_token_and_nothing_else_changes`,
+  `two_tokens_are_taken_out_in_one_pass`, `a_number_json_cannot_hold_does_not_stop_the_reading`). A
+  string, or the name of a member, that spells the token as it is written, with the letter of an
+  escape, is not shown at all (`the_letter_of_an_escape_does_not_spell_the_token_with_what_follows`).
+  `quotes_token` reads a success the same way, as the package would write it back
+  (`a_quote_that_spells_the_token_is_not_given_back`). `Debug` of a failure writes the message as it
+  is (`debug_writes_the_message_as_it_is`). The secrets are taken out longest first.
+  `is_invalid_token` is read when the failure is made, from the message as it arrived, and
   `is_unregistered_token` in `with_errors`, from the reply as it arrived
   (`the_words_that_call_a_token_invalid_are_read_as_the_message_arrived`,
   `a_token_that_spells_a_reason_does_not_hide_it`). The same is done for the words of a transport that
