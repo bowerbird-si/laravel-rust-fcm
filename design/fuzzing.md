@@ -28,25 +28,21 @@ cargo +nightly fuzz run service_account -- "$WORK/corpus/service_account" -max_t
 Linux x86_64, rustc 1.102.0-nightly (5f4effd57 2026-11-13), cargo-fuzz 0.13.2, AddressSanitizer,
 `-max_total_time=120`, two build jobs.
 
-The last runs are on commit `96dad4b`, after the release gate's fixes:
+The last runs are on commit `32a7f04`, the head the third round of the release gate reviews. No
+package code changed after them.
 
 | Target | Time, UTC, 11 December 2026 | Executions | Edges covered | Features | Corpus inputs | Result |
 | --- | --- | ---: | ---: | ---: | ---: | --- |
-| `fcm_reply` | 13:47 | 1,237,929 | 2,161 | 9,661 | 1,953 | No crash |
-| `token_reply` | 13:49 | 3,992,808 | 1,590 | 8,079 | 1,885 | No crash |
-| `message_payload` | 13:56 | 4,668,347 | 2,498 | 8,675 | 2,539 | No crash |
-| `service_account` | 13:58 | 3,158,828 | 3,132 | 9,113 | 1,761 | No crash |
+| `fcm_reply` | 14:26 | 1,283,944 | 2,164 | 9,058 | 1,905 | No crash |
+| `token_reply` | 14:28 | 3,724,698 | 1,615 | 8,307 | 1,914 | No crash |
+| `message_payload` | 14:30 | 5,467,317 | 2,505 | 8,790 | 2,553 | No crash |
+| `service_account` | 14:32 | 3,171,898 | 3,113 | 9,231 | 1,811 | No crash |
 
-`message_payload` and `service_account` ran on `96dad4b` itself. `fcm_reply` and `token_reply` ran
-on the package code of `96dad4b` as it stood before one rename they do not reach: the size of the key
-in `credentials.rs` is read with `bit_width`, where it was read with the `bits` of the release before,
-and the number is the same. No package code changed after these runs.
+The same four targets ran twice before on 11 December 2026, on the tree of the first release
+candidate `c0d6260` and on `96dad4b`, after the first round of fixes. They found nothing either; the
+fewest executions of one target in a run were 1,237,929 (`fcm_reply`, on `96dad4b`).
 
-The first runs of the day, on the tree the first release candidate `c0d6260` records, found nothing
-either: `fcm_reply` 1,308,726, `token_reply` 4,148,635, `message_payload` 6,013,382 and
-`service_account` 2,562,382 executions.
-
-The oracles changed with the package between the two:
+The oracles changed with the package between the runs:
 
 - `fcm_reply` took a reply from any status under 400 for a success, as the package did. Both read a
   success from a `2xx` only now, and the oracle checks that a body past the cap is not quoted.
