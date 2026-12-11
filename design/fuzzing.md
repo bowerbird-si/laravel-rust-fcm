@@ -28,32 +28,34 @@ cargo +nightly fuzz run service_account -- "$WORK/corpus/service_account" -max_t
 Linux x86_64, rustc 1.102.0-nightly (5f4effd57 2026-11-13), cargo-fuzz 0.13.2, AddressSanitizer,
 `-max_total_time=120`, two build jobs.
 
-The last runs are on the package code of `ed51039`, after the fourth round of the release gate reviews.
-No package code changed after them.
+The last runs are on the package code of `a0562c7`, after the fifth round of the release gate reviews.
+No package code changed after them. Three targets ran at once; `fcm_reply` ran alone after.
 
 | Target | Time, UTC, 11 December 2026 | Executions | Edges covered | Features | Corpus inputs | Result |
 | --- | --- | ---: | ---: | ---: | ---: | --- |
-| `fcm_reply` | 16:02 | 412,002 | 3,140 | 12,969 | 2,388 | No crash |
-| `token_reply` | 16:04 | 4,173,300 | 1,626 | 7,964 | 1,856 | No crash |
-| `message_payload` | 16:06 | 4,873,795 | 2,547 | 8,689 | 2,541 | No crash |
-| `service_account` | 16:08 | 3,081,629 | 3,136 | 9,293 | 1,841 | No crash |
+| `fcm_reply` | 16:42 | 341,212 | 3,044 | 13,176 | 2,228 | No crash |
+| `token_reply` | 16:39 | 3,152,261 | 1,641 | 8,458 | 1,659 | No crash |
+| `message_payload` | 16:39 | 3,714,525 | 2,605 | 9,014 | 2,337 | No crash |
+| `service_account` | 16:39 | 2,224,694 | 3,198 | 9,694 | 1,719 | No crash |
 
-The same four targets ran five times earlier that day. Each found nothing but the one before the last,
-which stopped on the case the next section tells: it is the last column.
+The same four targets ran six times earlier that day. Each found nothing but two, the fourth and the
+fifth, which stopped on cases the next section tells: they are the last two columns but one.
 
-| Target | On the tree of `c0d6260` | Around `96dad4b` | On `32a7f04` | On `f67fd11` | On `ba4a9e0` |
-| --- | ---: | ---: | ---: | ---: | ---: |
-| `fcm_reply` | 1,308,726 | 1,237,929 | 1,283,944 | 837,191 | about 415,032, then a crash |
-| `token_reply` | 4,148,635 | 3,992,808 | 3,724,698 | 3,915,083 | 3,956,834 |
-| `message_payload` | 6,013,382 | 4,668,347 | 5,467,317 | 5,361,906 | 5,925,613 |
-| `service_account` | 2,562,382 | 3,158,828 | 3,171,898 | 3,256,052 | 3,268,632 |
+| Target | On the tree of `c0d6260` | Around `96dad4b` | On `32a7f04` | On `f67fd11` | On `ba4a9e0` | On `ed51039` | On `1e8f719` |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `fcm_reply` | 1,308,726 | 1,237,929 | 1,283,944 | 837,191 | about 415,032, then a crash | 412,002 | about 85,942, then a crash |
+| `token_reply` | 4,148,635 | 3,992,808 | 3,724,698 | 3,915,083 | 3,956,834 | 4,173,300 | 3,729,996 |
+| `message_payload` | 6,013,382 | 4,668,347 | 5,467,317 | 5,361,906 | 5,925,613 | 4,873,795 | 4,860,912 |
+| `service_account` | 2,562,382 | 3,158,828 | 3,171,898 | 3,256,052 | 3,268,632 | 3,081,629 | 2,974,865 |
 
 The second column is the first round of fixes. `message_payload` and `service_account` ran on
 `96dad4b` itself; `fcm_reply` and `token_reply` on the package code of `96dad4b` as it stood before one
 rename they do not reach (the size of the key in `credentials.rs` is read with `bit_width`, where it
 was read with the `bits` of the release before, and the number is the same). The first run is recorded as
-the tree of `c0d6260`: its log does not name the commit. The fewest executions of one target in a run
-were 412,002, in the last one.
+the tree of `c0d6260`: its log does not name the commit. The run on `d7b6353` is not in the table: its
+three targets that completed are the last rows of the table above, and its `fcm_reply` stopped after
+about 31,385 executions, on the wait the section below tells of. The fewest executions of one target in
+a run that ended were 341,212, in the last one.
 
 The oracles changed with the package between the runs:
 
@@ -66,10 +68,14 @@ The oracles changed with the package between the runs:
   each against an independent reading of the same bytes, and both read a reason only from a detail
   FCM types as its error.
 - Since the fourth round `fcm_reply` reads a failure once more with the first word of the body taken for
-  the token, through `Error::without`, and `quotes_token` against a reading of its own;
-  `message_payload` checks that `fid` is left out. Two of its expectations were its own and are the
-  package's now: a `404` reason read from a body past the cap, and the cap's sentence expected from a
-  `502` that is a gateway's page here, since no content type comes with a reply.
+  the token, through `Error::without`; `message_payload` checks that `fid` is left out. Two expectations
+  of the oracle were its own mistakes and are the package's now: a `404` reason read from a body past
+  the cap, and the cap's sentence expected from a `502` that is a gateway's page here, since no content
+  type comes with a reply.
+- Since the fifth round it reads what the package writes: the failure's `Debug` and its JSON as it is
+  written hold no token, a message that never held it is as it came, and `quotes_token` is read against
+  the JSON of the value as it is written. The name of the kind and the wait are the package's and the
+  header's own words, and are left out of the first check.
 
 ## What the targets' own writing led to
 
@@ -85,8 +91,13 @@ The oracles changed with the package between the runs:
   there was the token to take out, and the quote written back had it again. `redact` looks at each
   string's quote now, `the_letter_of_an_escape_does_not_spell_the_token_with_what_follows` has the case,
   and the seed `token_escape` is that input.
+- In the two runs after that one `fcm_reply` found two more. The reading of a message left a token that
+  was written across two literals, `truetrue` for one so spelled: what the reading leaves is not
+  trusted now, and the token is replaced where it stands (`d7b6353`, the seed `token_two_literals`).
+  Then its own expectation failed: a word of the body that the `Retry-After` header repeated, which
+  `Debug` shows on purpose.
 
 The committed seeds are the ones written for the targets, 24 for `fcm_reply`, 13 for `token_reply`,
-9 for `message_payload` and 9 for `service_account`, and five more for `fcm_reply` that carry a token or
-the escape above. Each run started from a copy of the seeds its tree had: `token_reply` had 11 at
-`c0d6260`.
+9 for `message_payload` and 9 for `service_account`, and six more for `fcm_reply` that carry a token,
+an escape or two literals. Each run started from a copy of the seeds its tree had: `token_reply` had
+11 at `c0d6260`.

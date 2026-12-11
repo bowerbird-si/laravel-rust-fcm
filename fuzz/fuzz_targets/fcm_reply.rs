@@ -124,8 +124,11 @@ fuzz_target!(|input: &[u8]| {
             _ => unreachable!("a messaging failure stays one"),
         };
         assert!(!quiet.message().contains(secret), "the token is still in the message");
-        // The name of the kind is the package's own word, and can hold the token by chance.
-        if !format!("{:?}", error.kind()).contains(secret) {
+        // The name of the kind is the package's own word, and the wait is FCM's own header: either
+        // can hold the token by chance.
+        if !format!("{:?}", error.kind()).contains(secret)
+            && !format!("{:?}", error.retry_after()).contains(secret)
+        {
             assert!(!format!("{quiet:?}").contains(secret), "the token is in the failure's Debug");
         }
         assert!(
