@@ -118,6 +118,9 @@ pub struct SendError {
     retry_after: Option<Duration>,
 }
 
+/// How FCM types the detail of an error that names a reason.
+const FCM_ERROR: &str = "type.googleapis.com/google.firebase.fcm.v1.FcmError";
+
 impl SendError {
     /// A failure of this kind, with this message and nothing else. PHP: `new NotFound($message)`, and
     /// the other classes.
@@ -227,13 +230,15 @@ impl SendError {
 }
 
 /// Whether FCM's reply names this reason among the details of its error, as it names `SENDER_ID_MISMATCH`
-/// and `UNREGISTERED`. The details are typed by FCM: the words of the message are not read.
+/// and `UNREGISTERED`. Only a detail FCM types as its error counts, and the words of the message are
+/// not read.
 pub(crate) fn has_reason(errors: &Value, reason: &str) -> bool {
     errors.pointer("/error/details").is_some_and(|details| {
         details.as_array().is_some_and(|details| {
-            details
-                .iter()
-                .any(|detail| detail.get("errorCode").and_then(Value::as_str) == Some(reason))
+            details.iter().any(|detail| {
+                detail.get("@type").and_then(Value::as_str) == Some(FCM_ERROR)
+                    && detail.get("errorCode").and_then(Value::as_str) == Some(reason)
+            })
         })
     })
 }
@@ -523,7 +528,7 @@ mod tests {
             }
         });
         let mut unregistered = not_found.clone();
-        unregistered["error"]["details"] = json!([{ "errorCode": "UNREGISTERED" }]);
+        unregistered["error"]["details"] = json!([{ "@type": "type.googleapis.com/google.firebase.fcm.v1.FcmError", "errorCode": "UNREGISTERED" }]);
         let report = MulticastSendReport::from_items(vec![
             SendReport::success("kept", json!({"name": "projects/p/messages/1"})),
             SendReport::failure(

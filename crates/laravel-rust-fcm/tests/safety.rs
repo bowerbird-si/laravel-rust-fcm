@@ -104,7 +104,9 @@ async fn a_token_is_dropped_only_when_fcm_said_it_is_not_registered() {
         }
     });
     let mut unregistered = not_found.clone();
-    unregistered["error"]["details"] = json!([{ "errorCode": "UNREGISTERED" }]);
+    unregistered["error"]["details"] = json!([
+        { "@type": "type.googleapis.com/google.firebase.fcm.v1.FcmError", "errorCode": "UNREGISTERED" }
+    ]);
     let server = Server::start(vec![Step::json(404, not_found)])
         .await
         .answers_for("gone", Step::json(404, unregistered))

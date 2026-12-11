@@ -158,7 +158,7 @@ async fn a_token_fcm_does_not_know_dispatches_an_event_and_the_send_succeeds() {
         .answers_for(
             "expired-token",
             // As FCM answers for an app that was unregistered.
-            Step::json(404, json!({ "error": { "code": 404, "message": "Requested entity was not found.", "status": "NOT_FOUND", "details": [{ "errorCode": "UNREGISTERED" }] } })),
+            Step::json(404, json!({ "error": { "code": 404, "message": "Requested entity was not found.", "status": "NOT_FOUND", "details": [{ "@type": "type.googleapis.com/google.firebase.fcm.v1.FcmError", "errorCode": "UNREGISTERED" }] } })),
         );
     let application = app(&server, &[]);
     application
@@ -328,7 +328,7 @@ async fn code_sends_to_many_tokens_and_reads_the_report() {
         .await
         .answers_for(
             "expired-token",
-            Step::json(404, json!({ "error": { "code": 404, "message": "Requested entity was not found.", "status": "NOT_FOUND", "details": [{ "errorCode": "UNREGISTERED" }] } })),
+            Step::json(404, json!({ "error": { "code": 404, "message": "Requested entity was not found.", "status": "NOT_FOUND", "details": [{ "@type": "type.googleapis.com/google.firebase.fcm.v1.FcmError", "errorCode": "UNREGISTERED" }] } })),
         );
     let application = app(&server, &[]);
     application

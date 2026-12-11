@@ -66,8 +66,7 @@ impl Failure {
             "error": {
                 "code": 404,
                 "message": "Requested entity was not found.",
-                "status": "NOT_FOUND",
-                "details": [{ "errorCode": "UNREGISTERED" }],
+                "details": [{ "@type": "type.googleapis.com/google.firebase.fcm.v1.FcmError", "errorCode": "UNREGISTERED" }],
             }
         });
         let nothing = Value::Array(Vec::new());

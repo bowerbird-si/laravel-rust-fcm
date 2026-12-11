@@ -620,7 +620,7 @@ async fn a_401_for_the_apple_credentials_is_not_a_refused_token() {
     let refused = || {
         Reply::Response(HttpResponse::new(
             401,
-            r#"{"error":{"code":401,"message":"Auth error from APNS or Web Push Service","status":"UNAUTHENTICATED","details":[{"errorCode":"THIRD_PARTY_AUTH_ERROR"}]}}"#,
+            r#"{"error":{"code":401,"message":"Auth error from APNS or Web Push Service","status":"UNAUTHENTICATED","details":[{"@type":"type.googleapis.com/google.firebase.fcm.v1.FcmError","errorCode":"THIRD_PARTY_AUTH_ERROR"}]}}"#,
         ))
     };
     let script = Script::new(vec![refused()]);
@@ -778,6 +778,33 @@ impl Transport for Refusing {
             r#"{"error":{"code":401,"message":"Request had invalid authentication credentials.","status":"UNAUTHENTICATED"}}"#,
         ))
     }
+}
+
+#[test]
+fn only_a_detail_fcm_types_as_its_error_names_a_reason() {
+    let failure = |details: serde_json::Value| {
+        SendError::new(SendErrorKind::NotFound, "Requested entity was not found.")
+            .with_errors(serde_json::json!({ "error": { "details": details } }))
+    };
+    let typed = serde_json::json!({
+        "@type": "type.googleapis.com/google.firebase.fcm.v1.FcmError",
+        "errorCode": "UNREGISTERED",
+    });
+
+    assert!(failure(serde_json::json!([typed.clone()])).is_unregistered_token());
+    // Another service's detail, and a detail without a type, say nothing about the token.
+    let other = serde_json::json!({
+        "@type": "type.googleapis.com/google.rpc.ErrorInfo",
+        "errorCode": "UNREGISTERED",
+    });
+    assert!(!failure(serde_json::json!([other])).is_unregistered_token());
+    assert!(!failure(serde_json::json!([{ "errorCode": "UNREGISTERED" }])).is_unregistered_token());
+    // A sender mismatch is never a device to drop, whatever its detail says.
+    assert!(
+        !SendError::new(SendErrorKind::SenderIdMismatch, "SenderId mismatch")
+            .with_errors(serde_json::json!({ "error": { "details": [typed] } }))
+            .is_unregistered_token()
+    );
 }
 
 /// What the transport below saw.
