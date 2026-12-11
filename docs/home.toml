@@ -1,6 +1,6 @@
 tagline = "Rust port of laravel-notification-channels/fcm: Firebase Cloud Messaging push notifications"
 lead = "Send push notifications through Firebase Cloud Messaging from Laravel for Rust: a message builder, a channel for device tokens and a channel for topics. The package makes the service account's access token itself, posts one request per target, and reports every token FCM refuses. The messages, the requests and the failures are tested against fixtures the PHP package generates. Use the adapter with Laravel for Rust 0.3, or the core crate without a framework."
-install = "laravel-rust-fcm = { git = \"https://github.com/bowerbird-si/laravel-rust-fcm\" }"
+install = "laravel-rust-fcm = \"0.1\""
 
 [[feature]]
 title = "The PHP package's message builder"

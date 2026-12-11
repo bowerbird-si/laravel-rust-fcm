@@ -1,7 +1,7 @@
 # laravel-rust-fcm
 
 <!-- kit:badges -->
-[![CI](https://img.shields.io/github/actions/workflow/status/bowerbird-si/laravel-rust-fcm/ci.yml?branch=main&style=flat&logo=githubactions&logoColor=white&label=CI)](https://github.com/bowerbird-si/laravel-rust-fcm/actions/workflows/ci.yml) [![status: pre-release](https://img.shields.io/badge/status-pre--release-orange?style=flat)](#status-and-licence) [![docs](https://img.shields.io/badge/docs-guide-blue?style=flat&logo=readthedocs)](https://github.com/bowerbird-si/laravel-rust-fcm/blob/main/docs/index.md) [![PHP parity: full](https://img.shields.io/badge/parity-full%20%C2%B7%20194%20fixtures-brightgreen?style=flat&logo=php)](#php-parity) [![MSRV 1.99](https://img.shields.io/badge/MSRV-1.99-blue?style=flat&logo=rust)](#compatibility) [![Licence: MIT](https://img.shields.io/badge/licence-MIT-blue?style=flat)](LICENSE)
+[![CI](https://img.shields.io/github/actions/workflow/status/bowerbird-si/laravel-rust-fcm/ci.yml?branch=main&style=flat&logo=githubactions&logoColor=white&label=CI)](https://github.com/bowerbird-si/laravel-rust-fcm/actions/workflows/ci.yml) [![status: alpha](https://img.shields.io/badge/status-alpha-orange?style=flat)](#status-and-licence) [![crates.io](https://img.shields.io/crates/v/laravel-rust-fcm?style=flat&logo=rust&label=crates.io)](https://crates.io/crates/laravel-rust-fcm) [![docs.rs](https://img.shields.io/docsrs/laravel-rust-fcm?style=flat&logo=docsdotrs&label=docs.rs)](https://docs.rs/laravel-rust-fcm) [![PHP parity: full](https://img.shields.io/badge/parity-full%20%C2%B7%20194%20fixtures-brightgreen?style=flat&logo=php)](#php-parity) [![MSRV 1.99](https://img.shields.io/badge/MSRV-1.99-blue?style=flat&logo=rust)](#compatibility) [![Licence: MIT](https://img.shields.io/badge/licence-MIT-blue?style=flat)](LICENSE)
 <!-- /kit:badges -->
 
 Rust port of [`laravel-notification-channels/fcm`](https://github.com/laravel-notification-channels/fcm): Firebase Cloud Messaging push notifications, with a message builder and two notification channels that send through FCM HTTP v1 and report failed tokens.
@@ -12,7 +12,7 @@ It comes in two crates. `laravel-rust-fcm-core` builds a message and sends it to
 
 ```toml
 [dependencies]
-laravel-rust-fcm = { git = "https://github.com/bowerbird-si/laravel-rust-fcm" }
+laravel-rust-fcm = "0.1"
 serde_json = "1"
 ```
 

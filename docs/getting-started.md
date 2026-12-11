@@ -10,11 +10,9 @@ This page adds laravel-rust-fcm to a Laravel for Rust application and sends a fi
 
 ## Install
 
-Before the first release, install from the repository:
-
 ```toml
 [dependencies]
-laravel-rust-fcm = { git = "https://github.com/bowerbird-si/laravel-rust-fcm" }
+laravel-rust-fcm = "0.1"
 ```
 
 Programs that need no framework can use `laravel-rust-fcm-core` alone; see [Messages](messages.md#without-a-framework).
