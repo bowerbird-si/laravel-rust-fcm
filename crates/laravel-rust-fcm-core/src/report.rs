@@ -296,6 +296,24 @@ pub(crate) fn redact(value: &mut Value, secret: &str) {
     }
 }
 
+/// Whether a value holds any of the secrets: in a string, in a number, or in the name of a member.
+pub(crate) fn quotes(value: &Value, secrets: &[&str]) -> bool {
+    let held = |text: &str| {
+        secrets
+            .iter()
+            .any(|secret| !secret.is_empty() && text.contains(secret))
+    };
+    match value {
+        Value::String(text) => held(text),
+        Value::Number(number) => held(&number.to_string()),
+        Value::Array(items) => items.iter().any(|item| quotes(item, secrets)),
+        Value::Object(fields) => fields
+            .iter()
+            .any(|(name, field)| held(name) || quotes(field, secrets)),
+        _ => false,
+    }
+}
+
 /// PHP's `preg_match('/((not.+valid)|invalid).+token/i', $message)`, read a line at a time as the expression
 /// does: `not`, then a character, then `valid`, then a character, then `token`; or `invalid`, then a
 /// character, then `token`.
@@ -504,7 +522,7 @@ impl MulticastSendReport {
 mod tests {
     use serde_json::json;
 
-    use super::{MessageTarget, MulticastSendReport, SendError, SendErrorKind, SendReport};
+    use super::{MessageTarget, MulticastSendReport, SendError, SendErrorKind, SendReport, Value, quotes};
 
     #[test]
     fn invalid_token_is_what_the_expression_matches() {
@@ -654,5 +672,13 @@ mod tests {
             failure.errors(),
             &json!({ "error": { "n": "[not shown]", "escaped": "[not shown]" } })
         );
+        assert!(quotes(
+            &json!({ "a": ["x", { "1234567890": false }] }),
+            &["1234567890"]
+        ));
+        assert!(!quotes(
+            &json!({ "a": ["x", 12, false, Value::Null] }),
+            &["1234567890"]
+        ));
     }
 }

@@ -13,7 +13,7 @@ use crate::credentials::ServiceAccount;
 use crate::error::Error;
 use crate::message::FcmMessage;
 use crate::report::{
-    MessageTarget, MulticastSendReport, SendError, SendErrorKind, SendReport, TargetKind, has_reason, redact,
+    MessageTarget, MulticastSendReport, SendError, SendErrorKind, SendReport, TargetKind, has_reason, quotes,
 };
 use crate::token::{TokenCache, assertion};
 use crate::transport::{HttpRequest, HttpResponse, Transport, TransportError};
@@ -667,11 +667,14 @@ fn settle(
     // Only a `2xx` says FCM took the message. A `3xx` is a failure as well: the transport follows no
     // redirect, so nothing was delivered.
     if (200..300).contains(&reply.status) {
-        let mut result = read_reply(reply.status, &reply.body)?;
-        // What FCM sent back may quote the token.
-        for secret in secrets.iter().filter(|secret| !secret.is_empty()) {
-            redact(&mut result, secret);
-        }
+        let result = read_reply(reply.status, &reply.body)?;
+        // What FCM sent back may quote the token. Then none of it is given back: FCM's own reply to a
+        // send is a name, and one that echoes the token is not FCM's.
+        let result = if quotes(&result, secrets) {
+            serde_json::json!({ "withheld": "the reply quoted the access token" })
+        } else {
+            result
+        };
 
         return Ok(SendReport::success(target, result));
     }

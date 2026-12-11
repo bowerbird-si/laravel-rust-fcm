@@ -655,15 +655,19 @@ async fn a_token_refused_again_is_reported_and_forgotten() {
 }
 
 #[tokio::test]
-async fn a_success_does_not_repeat_the_token_either() {
+async fn a_success_that_quotes_the_token_is_not_given_back() {
     let echoed = r#"{"name":"projects/synthetic/messages/1","echo":{"synthetic-access-token":"synthetic-access-token"}}"#;
     let script = Script::new(vec![Reply::Response(HttpResponse::new(200, echoed))]);
     let client = frozen_client(&script, Arc::new(Mutex::new(1_000_000)));
 
     let reply = client.send(&alert()).await.expect("sent");
 
-    assert_eq!(reply["echo"]["[not shown]"], "[not shown]");
-    assert!(!reply.to_string().contains("synthetic-access-token"), "{reply}");
+    // FCM's reply to a send is a name. One that echoes the token is not FCM's, and none of it is
+    // returned: a member quietly renamed would look like an intact reply.
+    assert_eq!(
+        reply,
+        serde_json::json!({ "withheld": "the reply quoted the access token" })
+    );
 }
 
 #[tokio::test]
