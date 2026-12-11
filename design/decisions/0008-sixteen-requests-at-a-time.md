@@ -16,7 +16,8 @@ order of the tokens.
 
 ## Consequences
 
-- Five hundred tokens take a few seconds, without opening five hundred connections.
+- A round of five hundred tokens opens sixteen connections at once, not five hundred. How long it
+  takes is FCM's: each batch of sixteen waits for its slowest reply.
 - `TOKENS_PER_REQUEST` is the size of a round. It no longer limits a request, which was the legacy
   API's rule.
 - An empty token is no target. When none is left, the send fails with `no registration tokens

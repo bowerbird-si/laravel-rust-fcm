@@ -19,7 +19,7 @@ The `fcm` section holds the key, the other senders and the settings of the reque
 
 The key has to be a service-account key: its `type` has to be `service_account`, and it needs `project_id`, `client_email` and `private_key`. The project id is checked against Google's rule before it is put in a URL: six to thirty lowercase letters, digits and hyphens, starting with a letter. A key that is not one stops the application in production, with a message that names the field and never holds a value of the key.
 
-The key is never logged, and never shown by `Debug` or an error. Given as a path, the file is read once and its text is not kept; given as JSON, it stays in the configuration for the life of the process, so prefer the path. `Debug` of the section shows what each setting names and nothing of what it holds: `Credentials::Json([not shown])` or the path, the names of the senders, and for each endpoint whether it is Google's. See [Security](security.md).
+The key is never logged, and never shown by `Debug` or an error. Given as a path, the file is read once and its text is not kept; given as JSON, it stays in the configuration for the life of the process, so prefer the path. `Debug` of the section shows what each setting names and nothing of what it holds: `Credentials::File([not shown])` or `Credentials::Json([not shown])`, whichever was given, the names of the senders, and for each endpoint whether it is Google's. A path is not shown either, because what was given where a path belongs may be a key. See [Security](security.md).
 
 ## Other senders
 

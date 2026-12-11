@@ -86,11 +86,11 @@ impl AccountActivated {
 | `->topic('topic')` | `.topic("topic")` |
 | `->condition("'a' in topics")` | `.condition("'a' in topics")` |
 | `->data(['a' => 'b'])` | `.data([("a", "b")])` |
-| `->custom([...])` | `.custom(serde_json::json!({ 'android': {...} }))`: a JSON object, where PHP takes an array |
+| `->custom([...])` | `.custom(serde_json::json!({ "android": {...} }))`: a JSON object, where PHP takes an array |
 | `->android([...])` | `.android(serde_json::json!({...}))` |
 | `->ios([...])` | `.ios(serde_json::json!({...}))` |
 | `->notification(new FcmNotification(title: 'x'))` | `.notification(Notification::new().title("x"))` |
-| `->name(null)`, and the same for `token`, `topic`, `condition`, `android` and `ios`: empty the field | `.clear(MessageField::Name)`, with `Token`, `Topic`, `Condition`, `Android` or `Ios`. `Webpush` is the port's own: PHP has no `webPush()` |
+| `->name(null)`, and the same for `token`, `topic`, `condition`, `android` and `ios`: empty the field | `.clear(MessageField::Name)`, with `Token`, `Topic`, `Condition`, `Android` or `Ios`. `Data` is the port's own, where PHP empties the data with `data([])`, and so is `Webpush`: PHP has no `webPush()` |
 | `->usingClient($client)` | `.using_client("name")`, with the sender named in `FCM_SENDERS` |
 | `$message->toArray()`, `json_encode($message)` | `message.to_value()?`, `message.to_json()?` |
 | `new FcmNotification(title: ..., body: ..., image: ...)`, `FcmNotification::create()->title('x')` | `Notification::new().title("x").body("y").image("z")` |
@@ -168,8 +168,8 @@ Eighteen rows of the coverage matrix differ on purpose. [`parity.toml`](../parit
 - **Its own settings.** The PHP package reads none. `FCM_CREDENTIALS` replaces `FIREBASE_CREDENTIALS`; `FCM_SENDERS`, `FCM_ENDPOINT`, `FCM_TOKEN_ENDPOINT`, `FCM_TIMEOUT` and `FCM_CONNECT_TIMEOUT` are new.
 - **The channels are made by the framework.** `new FcmChannel($events, $client)` has no counterpart: `FcmServiceProvider` registers the senders and their transport, and the framework's notification macros name the channels.
 - **The topic a notifiable is routed to is the only target on the wire.** PHP sets that topic and sends the message as it stands: a `token` or a `condition` the options name goes on the wire with it, and so does a `topic` of the options. The channel here leaves every other target out, `fid` with them, so one target field is on the wire. What FCM does with a message that names several is not said here.
-- **Only a `2xx` is a success.** A `3xx` reply with a JSON body is a failure here; PHP takes it for a success.
-- **A token FCM refuses is dropped from the cache.** After a `401` that refuses the token the port asks for another, and the request goes once more with the next token the endpoint gives: at most twice on the wire. When the endpoint gives the same token again, or refuses the new one too, the request is not repeated. PHP keeps the token. A `401` for the Apple or the web push credentials is not about the token: it is reported, as in PHP.
+- **Only a `2xx` is a success.** A `3xx` reply with a JSON body that is an array is a failure here; PHP takes it for a success.
+- **A token FCM refuses is dropped from the cache.** After a `401` that refuses the token the port asks for another. When the endpoint gives one, the request goes once more with it: at most twice on the wire. When it gives the same token again, or none, the request is not repeated. PHP keeps the token. A `401` for the Apple or the web push credentials is not about the token: it is reported, as in PHP.
 - **`sendAll` sends only.** PHP's `sendAll($messages, $validateOnly)` can ask FCM without sending. `Client::send_all` sends.
 - **A minute before the token expires, not ten seconds.** PHP's `google/auth` asks again ten seconds before; the port a minute.
 

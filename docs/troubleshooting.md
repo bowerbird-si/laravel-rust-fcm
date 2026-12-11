@@ -48,7 +48,7 @@ The error names what is wrong with the message, as an exception PHP throws out o
 
 **Fix:** check that the key is the key of the project the devices are registered in, and that the project may send: [Google's documentation for FCM](https://firebase.google.com/docs/cloud-messaging) lists what to enable on a project and what the service account needs.
 
-A token FCM refused is dropped and asked for again, and the request goes once more with the next token the endpoint gives, so one that expired early costs one request and not the sender. When the endpoint gives the same token again the request is not repeated, and the failure stays. A `401` for the Apple or the web push credentials is not about the token: check those.
+A token FCM refused is dropped and asked for again. When the endpoint gives another, the request goes once more with it, so one that expired early costs one request and not the sender. When it gives the same token again, or none, the request is not repeated and the failure stays. When FCM refuses the new token as well, that failure is reported. A `401` for the Apple or the web push credentials is not about the token: check those.
 
 ## FCM answered 404 for some tokens
 

@@ -159,12 +159,14 @@ A failure FCM reported for one target is in its report, as the PHP SDK keeps it 
 | `400` | `InvalidMessage` | The message is wrong. The message text says which field. |
 | `401`, `403` | `AuthenticationError` | The key, the project, or the permission to send. |
 | `403` with a sender mismatch | `SenderIdMismatch` | The token belongs to another project: the configuration names the wrong sender. Nothing to drop. |
-| `404` | `NotFound` | A device FCM said is not registered, when the reply carries `UNREGISTERED`: drop it. Another `404` speaks of something else, a gateway or a wrong project. `is_unregistered_token()` tells the two apart. |
+| `404` | `NotFound` | A device FCM said is not registered, when a detail FCM types as its error carries `UNREGISTERED`: drop it. Another `404` speaks of something else, a gateway or a wrong project. `is_unregistered_token()` tells the two apart. |
 | `429` | `QuotaExceeded` | Wait for `retry_after()`, then send again. |
 | `500` | `ServerError` | Send again later. |
 | `502`, `503` | `ServerUnavailable` | Wait for `retry_after()`, then send again. |
 | Another status | `MessagingError` | The message text is FCM's. |
 | No reply | `ApiConnectionFailed` | The network. Send again later. |
+
+A transport of your own only carries the requests: the client still reads every reply. When you post them yourself, the readers are public. `SendError::from_reply` reads a failure, `read_reply` a success, `refuses_token` says whether a `401` asks for another token, `quotes_token` whether a reply quotes the token, and `Error::without` leaves the token and the assertion out of what you show. A report whose success quoted the token says so with `is_withheld()`.
 
 ## Next
 

@@ -23,19 +23,21 @@ message.
 | Asset | Who may see it |
 | --- | --- |
 | The service-account key | Nobody outside the process. Not a log, not an error, not `Debug`. |
-| The access token | FCM, in the header of a send: over TLS, or in clear to an address that is `http` on loopback, never through a proxy. And a transport the application supplies, which receives every request. Not a log, not an error, not `Debug` of the package. |
+| The access token | FCM, in the header of a send: over TLS, or in clear to an address that is `http` on loopback, and then through no proxy. And a transport the application supplies, which receives every request. Not a log, not an error, not `Debug` of the package. |
 | Device tokens | FCM and the application's records. They are identifiers, and personal data where a device is a person's. |
 
 ## Controls
 
 ### The key and the token
 
-- `Debug` of `Credentials` prints a path, or `[not shown]`. `Debug` of `FcmConfig` counts the entries of
-  `FCM_SENDERS` and names the senders added in code; it shows a key's path, the timeouts, and whether
-  an endpoint is Google's, and nothing else of what a setting holds. An error about the key names the
-  field and never holds a value: `ServiceAccount::from_json` returns fixed sentences, and `ConfigError`
-  wraps those. `the_key_is_never_shown` puts a marker in a key and looks for it in the configuration's
-  `Debug`, in the service's, and in the error.
+- `Debug` of `Credentials` shows whether a file or the JSON is given, and never what: what was given
+  where a path belongs may be a key (`what_is_given_where_a_path_belongs_is_not_shown_either`).
+  `Debug` of `FcmConfig` counts the entries of `FCM_SENDERS` and names the senders added in code; it
+  shows the timeouts, and whether an endpoint is Google's, and nothing else of what a setting holds.
+  An error about the key names the field and never holds a value: `ServiceAccount::from_json` returns
+  fixed sentences, `Error::CredentialsFile` names no path, and `ConfigError` wraps those.
+  `the_key_is_never_shown` puts a marker in a key and looks for it in the configuration's `Debug`, in
+  the service's, and in the error.
 - An entry of `FCM_SENDERS` is `name=path` with a name that is one and a path that is one
   (`sender_of`). The JSON of a key, put there by mistake, is cut at its commas by the framework's
   reader; no fragment is a path, each is refused, and none is repeated. `Debug` counts the entries and
@@ -67,11 +69,12 @@ message.
 - FCM's `401` can refuse the access token a request carried, and can be about the Apple or the web
   push credentials instead. `refuses_token` tells them by the reason `THIRD_PARTY_AUTH_ERROR`, in a
   detail FCM types as its error; a `401` whose body is past the cap is not read and is taken for a
-  refusal of the token. For a refused token, the token is dropped (`TokenCache::invalidate`) and the
-  request goes once more with the next token the endpoint gives
-  (`again_after_a_refused_token`): FCM reported not to have taken the first attempt. So a request is
-  on the wire at most twice. When the endpoint gives the same token, that one is dropped too and the
-  request is not repeated. A token refused again on the second attempt is dropped too. The package
+  refusal of the token. For a refused token, the token is dropped (`TokenCache::invalidate`) and asked
+  for again. When the endpoint gives another token, each request that got the refusal goes once more
+  with it (`again_after_a_refused_token`): FCM reported not to have taken the first attempt, so a
+  request is on the wire at most twice per call. When the endpoint gives the same token, or none, the
+  request is not repeated and the refusal is reported; the same token is dropped too. A token FCM
+  refuses again on the second attempt is dropped as well, and that refusal is reported. The package
   cannot tell a token the endpoint gives again from a new one: the next send carries it.
 - The token endpoint comes from the configuration and never from the key file: a file cannot decide
   where the signed assertion is posted.
@@ -81,7 +84,9 @@ message.
   without a user, a password, a query or a fragment, and the lengths; a reply shows the status and
   the lengths
   (`transport::tests::debug_shows_where_a_request_goes_and_nothing_of_what_it_carries`). Their fields
-  are public, and a transport the application writes can read them.
+  are public, and a transport the application writes can read them. For the same caller,
+  `SendError::from_reply`, `read_reply`, `refuses_token`, `quotes_token` and `Error::without` are
+  public: what it reads itself gets the readings below.
 
 ### Requests
 
@@ -99,12 +104,13 @@ message.
 - An endpoint is `https`, or `http` on a loopback address written as an address. A name is not accepted
   for `http`: which machine `localhost` stands for is the system's to say, and a wrong answer would post
   the token somewhere else in clear. An address with a user and a password, a query or a fragment is
-  refused.
+  refused. An address that passed is not held back after that: `Endpoints` shows it in `Debug`, and a
+  transport's error may repeat the URL it could not reach. What it can hold is a host and a path.
 - `FCM_TIMEOUT` bounds one request and `FCM_CONNECT_TIMEOUT` the connection. Both are checked when a
   sender is made.
 - A multicast keeps sixteen requests in flight, in rounds of the 500 tokens of `TOKENS_PER_REQUEST`
-  (`a_round_is_the_500_tokens_of_the_constant`). The bound is on one call: two calls at once have
-  thirty-two in flight, and each may fetch a token on a cold cache.
+  (`a_round_is_the_500_tokens_of_the_constant`). The bound is on one call: two calls at once have at
+  most thirty-two in flight, and each may fetch a token on a cold cache.
 
 ### Replies
 
@@ -113,24 +119,33 @@ message.
   success and a token reply with `Error::InvalidResponse`, a failure whose text is then not quoted,
   and the reader of a `401`, which is not read.
 - A failure is read from the status and the body with `SendError::from_reply`. A body that is not JSON
-  gives its text as the message, up to the cap; a `502` that is not JSON gives a fixed sentence, as
-  PHP's SDK answers. The message and `errors()` do not repeat the access tokens the requests carried:
-  an occurrence is replaced by `[not shown]`, in the name of a member as in its value, in a number as
-  in a string, and in a JSON escape as spelled out
+  gives its text as the message, up to the cap; a `502` whose reply is not JSON, by its `Content-Type`,
+  gives a fixed sentence, as PHP's SDK answers. The message and `errors()` do not repeat the access
+  tokens the requests carried: an occurrence is replaced by `[not shown]`, in the name of a member as
+  in its value, in a number, a boolean or a null as in a string, and in a JSON escape as spelled out
   (`SendError::without`, `a_failure_does_not_repeat_the_token_it_was_sent_with`,
-  `a_json_reply_quoted_whole_does_not_repeat_the_token_in_any_spelling`). The same is done for the
-  words of a transport that failed (`what_the_transport_says_is_not_repeated_either`). What came
-  back for a success is returned as it was, unless it quotes a token: then none of it is returned
-  (`a_success_that_quotes_the_token_is_not_given_back`). What is looked for is the token as it was
-  sent, in one piece: one that a reply splits over two strings is not found.
-- A `Retry-After` header that is neither a number of seconds nor an HTTP date gives no wait. A number
-  too large for a `Duration`, a year outside 1970 to 9999, and an hour, minute or second that
-  overflows give no wait either (`retry_after_is_seconds_or_a_date`). The reader is lenient, as
-  PHP's: a fractional or an exponential number of seconds, an impossible date and trailing words are
-  taken.
+  `a_json_reply_quoted_whole_does_not_repeat_the_token_in_any_spelling`). A message that is the reply
+  quoted whole is kept as it came only when it holds neither the token nor an escape; otherwise it is
+  parsed, left out and written back, so a member named twice and a number written another way cannot
+  hide the token (`a_member_named_twice_does_not_hide_the_token`). The secrets are taken out longest
+  first. `is_invalid_token` is read when the failure is made, from the message as it arrived, and
+  `is_unregistered_token` in `with_errors`, from the reply as it arrived
+  (`the_words_that_call_a_token_invalid_are_read_as_the_message_arrived`,
+  `a_token_that_spells_a_reason_does_not_hide_it`). The same is done for the words of a transport that
+  failed (`what_the_transport_says_is_not_repeated_either`). What came back for a success is returned
+  as it was, unless it quotes a token: then none of it is returned, the report holds an object that
+  says so, and `is_withheld` holds (`a_success_that_quotes_the_token_is_not_given_back`). What is
+  looked for is the token as it was sent, in one piece: one that a reply splits over two strings is
+  not found.
+- A `Retry-After` header gives no wait when it can be read neither as a number of seconds nor as an
+  HTTP date, and when its arithmetic would overflow: a number too large for a `Duration`, a year
+  outside 1970 to 9999, a day outside 1 to 31 (`retry_after_is_seconds_or_a_date`). The reader is
+  lenient otherwise, as PHP's: a fractional or an exponential number of seconds, an hour, minute or
+  second out of its range, and words after the date are taken.
 - A reply to a send is read as a success only from a `2xx`, as one JSON object or list (`read_reply`).
   A `3xx` is a failure. The adapter follows no redirect; the status alone cannot say what a server
-  that is not FCM did with the request. PHP's handler takes a `3xx` with a JSON body for a success.
+  that is not FCM did with the request. PHP's handler takes a status under 400 with a JSON body that
+  is an array for a success.
   Anything else fails the send, as the exception PHP throws for it.
 - The token endpoint's reply is read only from status 200, with an `access_token` a request can carry
   and an `expires_in` (`read_token_reply`). The endpoint's `error` and `error_description` are each cut
@@ -203,14 +218,22 @@ These are the application's decisions, and the package cannot make them:
   answers `404`. The package offers `is_unregistered_token()`; it cannot make the listener use it.
 - What a peer says is quoted in a failure's message and in its `errors()`, and an application may log
   them. The package bounds the quote and leaves its own secrets out of it; the rest is the peer's. A
-  testing assertion that fails prints every message the fake recorded.
+  testing assertion that fails prints what it checked: the one on the count every message the fake
+  recorded, one on a token or a topic the messages sent there.
 - A retry after a refused token is one more request on the wire, and the report says the token was
   refused only when FCM says so. The package believes FCM's `401`.
 - A token the endpoint gives again after refusing it is carried by the next send. The package drops
   what it refused and cannot know a repeated token from a new one.
 - A reply that splits the token over two strings returns both pieces in a failure's diagnostic. The
   package leaves out the token as it was sent, in one piece, and nothing else.
+- Leaving the token out of `errors()` can change the diagnostic: a number that holds it becomes a
+  string, and two members whose names hold it become one. What is left out is the token as it was
+  sent, in one piece. A token short enough to be part of the package's own words, `[not shown]` and
+  the two fixed sentences, is not told from them.
+- A success whose reply quoted the token is replaced by an object that says so. It is an ordinary JSON
+  object: a caller that reads `result()` and not `is_withheld()` cannot tell it from what FCM answered.
 - The package trusts an address that is `http` on loopback to be a local server. Another process on the
   same machine can listen there first, and would read the token.
-- The bound of sixteen requests is on one call, and a multicast holds a payload and a report for each
-  of its targets. Cancelling a send loses the reports of what went out.
+- The bound of sixteen requests is on one call. A multicast holds a report for each target of the call,
+  and a payload for each target of the round it is sending, 500 at the most. Cancelling a send loses
+  the reports of what went out.
