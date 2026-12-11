@@ -36,7 +36,8 @@ fuzz_target!(|input: &[u8]| {
         500 => Some(SendErrorKind::ServerError),
         503 => Some(SendErrorKind::ServerUnavailable),
         403 | 502 => None,
-        400..=599 => Some(SendErrorKind::MessagingError),
+        // A `3xx` is a failure too: the transport follows no redirect.
+        300..=399 | 400..=599 => Some(SendErrorKind::MessagingError),
         _ => None,
     };
     if let Some(expected) = by_status {
@@ -45,17 +46,13 @@ fuzz_target!(|input: &[u8]| {
     if !matches!(status, 429 | 502 | 503) {
         assert!(error.retry_after().is_none(), "a wait was read where none is asked for");
     }
-    // The failure has the body's words, or FCM's own sentence for an HTML page from a gateway.
+    // The failure has the body's words, or FCM's own sentence for an HTML page from a gateway. A body
+    // past the cap was not read to its end: its text says nothing, and is not quoted.
     let json = serde_json::from_slice::<Value>(body).ok();
-    let said = json.as_ref().and_then(|value| match &value["error"] {
-        Value::String(error) => Some(error.clone()),
-        Value::Object(error) => match error.get("message") {
-            Some(Value::String(message)) => Some(message.clone()),
-            _ => None,
-        },
-        _ => None,
-    });
-    if let Some(said) = said {
+    if body.len() > laravel_rust_fcm_core::MAX_RESPONSE_BYTES {
+        assert_eq!(error.message(), "the reply is longer than 64 KiB", "a body past the cap was quoted");
+        assert_eq!(error.errors(), &Value::Array(Vec::new()), "a body past the cap was parsed");
+    } else if let Some(said) = said_of(json.as_ref()) {
         assert!(
             error.message() == said || (status == 502 && !reply.header("content-type").is_some_and(|value| value.contains("json"))),
             "the failure's words are not the reply's"
@@ -64,25 +61,16 @@ fuzz_target!(|input: &[u8]| {
     // Reading a failure never depends on the words matching a pattern.
     let _ = error.is_invalid_token();
 
-    // A send's reply is read only from a status under 400, as one JSON object or list.
+    // A send's reply is read only from a `2xx` status, as one JSON object or list within the cap.
+    let readable = (200..300).contains(&status)
+        && body.len() <= laravel_rust_fcm_core::MAX_RESPONSE_BYTES
+        && matches!(serde_json::from_slice::<Value>(body), Ok(Value::Object(_) | Value::Array(_)));
     match read_reply(status, body) {
         Ok(value) => {
-            assert!(status < 400, "a reply was read from a failure's status");
-            assert!(body.len() <= laravel_rust_fcm_core::MAX_RESPONSE_BYTES, "a reply over the cap was read");
-            assert!(
-                matches!(serde_json::from_slice::<Value>(body), Ok(Value::Object(_) | Value::Array(_))),
-                "a reply that is not an object or a list was read"
-            );
+            assert!(readable, "a reply was read from a status or a body that is not a success");
             assert_eq!(serde_json::from_slice::<Value>(body).ok(), Some(value), "the reply came back changed");
         }
-        Err(_) => {
-            assert!(
-                status >= 400
-                    || body.len() > laravel_rust_fcm_core::MAX_RESPONSE_BYTES
-                    || !matches!(serde_json::from_slice::<Value>(body), Ok(Value::Object(_) | Value::Array(_))),
-                "a reply was refused that is one"
-            );
-        }
+        Err(_) => assert!(!readable, "a reply was refused that is one"),
     }
 
     // Where a message goes, read from the reply's body as from any JSON.
@@ -90,3 +78,15 @@ fuzz_target!(|input: &[u8]| {
         let _ = target_of(value);
     }
 });
+
+/// What the reply says of itself: `error` when it is a string, else `error.message` when it is one.
+fn said_of(json: Option<&Value>) -> Option<String> {
+    json.and_then(|value| match &value["error"] {
+        Value::String(error) => Some(error.clone()),
+        Value::Object(error) => match error.get("message") {
+            Some(Value::String(message)) => Some(message.clone()),
+            _ => None,
+        },
+        _ => None,
+    })
+}
