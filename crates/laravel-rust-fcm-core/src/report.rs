@@ -116,6 +116,8 @@ pub struct SendError {
     message: String,
     errors: Value,
     retry_after: Option<Duration>,
+    /// Read from FCM's reply as it arrived, before anything is left out of the diagnostic.
+    unregistered: bool,
 }
 
 /// How FCM types the detail of an error that names a reason.
@@ -131,6 +133,7 @@ impl SendError {
             message: message.into(),
             errors: Value::Array(Vec::new()),
             retry_after: None,
+            unregistered: false,
         }
     }
 
@@ -193,14 +196,14 @@ impl SendError {
     }
 
     /// Whether FCM said the device token is not registered any more, so that it is one to drop: `404`,
-    /// with the reason `UNREGISTERED` among the details of its error. The reason is read there and
-    /// never in the words of the message.
+    /// with the reason `UNREGISTERED` in a detail FCM types as its error. The reason is read there,
+    /// as the reply arrived, and never in the words of the message.
     ///
     /// A sender mismatch is not this: it says the token belongs to another project, which is the
     /// configuration's to look at, and the token is in order for the project it belongs to.
     #[must_use]
     pub fn is_unregistered_token(&self) -> bool {
-        self.kind == SendErrorKind::NotFound && has_reason(&self.errors, "UNREGISTERED")
+        self.unregistered
     }
 
     /// The same failure with every occurrence of each secret replaced by `[not shown]`: the message and
@@ -217,6 +220,7 @@ impl SendError {
     /// The same failure with FCM's reply as [`errors`](Self::errors) gives it.
     #[must_use]
     pub fn with_errors(mut self, errors: Value) -> Self {
+        self.unregistered = self.kind == SendErrorKind::NotFound && has_reason(&errors, "UNREGISTERED");
         self.errors = errors;
         self
     }

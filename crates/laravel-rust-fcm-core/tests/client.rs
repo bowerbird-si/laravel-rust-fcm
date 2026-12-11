@@ -780,6 +780,29 @@ impl Transport for Refusing {
     }
 }
 
+#[tokio::test]
+async fn a_token_that_spells_a_reason_does_not_hide_it() {
+    let unregistered = r#"{"error":{"code":404,"message":"Requested entity was not found.","status":"NOT_FOUND","details":[{"@type":"type.googleapis.com/google.firebase.fcm.v1.FcmError","errorCode":"UNREGISTERED"}]}}"#;
+    let script = Script::new(vec![Reply::Response(HttpResponse::new(404, unregistered))]);
+    let endpoints = laravel_rust_fcm_core::Endpoints::new()
+        .with_token(TOKEN_URL)
+        .expect("a test endpoint");
+    let client = Client::with_endpoints(
+        Bearing("UNREGISTERED", Arc::clone(&script)),
+        service_account(),
+        endpoints,
+    )
+    .with_clock(frozen_time);
+
+    let report = client.send_multicast(&alert(), ["a"]).await.expect("a report");
+    let error = report.items()[0].error().expect("a failure");
+
+    // Read from the reply as it arrived.
+    assert!(error.is_unregistered_token());
+    // The token is left out of what is shown, though it spells the reason.
+    assert!(!format!("{error:?}").contains("UNREGISTERED"), "{error:?}");
+}
+
 #[test]
 fn only_a_detail_fcm_types_as_its_error_names_a_reason() {
     let failure = |details: serde_json::Value| {
@@ -805,6 +828,23 @@ fn only_a_detail_fcm_types_as_its_error_names_a_reason() {
             .with_errors(serde_json::json!({ "error": { "details": [typed] } }))
             .is_unregistered_token()
     );
+}
+
+/// A transport that gives one token, always, and lets the script answer FCM.
+#[derive(Clone)]
+struct Bearing(&'static str, Arc<Script>);
+
+impl Transport for Bearing {
+    async fn send(&self, request: HttpRequest) -> Result<HttpResponse, TransportError> {
+        if request.url == TOKEN_URL {
+            return Ok(HttpResponse::new(
+                200,
+                format!(r#"{{"access_token":"{}","expires_in":3600}}"#, self.0),
+            ));
+        }
+
+        self.1.send(request).await
+    }
 }
 
 /// What the transport below saw.
