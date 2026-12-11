@@ -5,7 +5,9 @@
 //! the same bytes, so a reply is never a failure of another status, and never a wait it did not ask for.
 #![no_main]
 
-use laravel_rust_fcm_core::{HttpResponse, SendError, SendErrorKind, read_reply, target_of};
+use laravel_rust_fcm_core::{
+    HttpResponse, SendError, SendErrorKind, read_reply, refuses_token, target_of,
+};
 use libfuzzer_sys::fuzz_target;
 use serde_json::Value;
 
@@ -61,6 +63,24 @@ fuzz_target!(|input: &[u8]| {
     // Reading a failure never depends on the words matching a pattern.
     let _ = error.is_invalid_token();
 
+    // Whether the reply refuses the access token: `401`, and not for a typed reason about the Apple or
+    // the web push credentials. A body past the cap is not read, and counts as a refusal.
+    let refuses = status == 401
+        && (body.len() > laravel_rust_fcm_core::MAX_RESPONSE_BYTES
+            || !typed_reason(json.as_ref(), "THIRD_PARTY_AUTH_ERROR"));
+    assert_eq!(
+        refuses_token(&reply),
+        refuses,
+        "the refusal of the token was read another way"
+    );
+    // Whether it says a device is not registered: `404`, and only for a typed reason.
+    let unregistered = status == 404 && typed_reason(json.as_ref(), "UNREGISTERED");
+    assert_eq!(
+        error.is_unregistered_token(),
+        unregistered,
+        "the reason was read another way"
+    );
+
     // A send's reply is read only from a `2xx` status, as one JSON object or list within the cap.
     let readable = (200..300).contains(&status)
         && body.len() <= laravel_rust_fcm_core::MAX_RESPONSE_BYTES
@@ -89,4 +109,17 @@ fn said_of(json: Option<&Value>) -> Option<String> {
         },
         _ => None,
     })
+}
+
+/// Whether the reply names a reason in a detail FCM types as its error.
+fn typed_reason(json: Option<&Value>, reason: &str) -> bool {
+    json.and_then(|value| value.pointer("/error/details"))
+        .and_then(Value::as_array)
+        .is_some_and(|details| {
+            details.iter().any(|detail| {
+                detail.get("@type").and_then(Value::as_str)
+                    == Some("type.googleapis.com/google.firebase.fcm.v1.FcmError")
+                    && detail.get("errorCode").and_then(Value::as_str) == Some(reason)
+            })
+        })
 }
