@@ -280,7 +280,7 @@ async fn fcm_failures_match_php() {
             case.id
         );
     }
-    assert_eq!(replayed, 34);
+    assert_eq!(replayed, 35);
 }
 
 fn count(value: &Value) -> usize {

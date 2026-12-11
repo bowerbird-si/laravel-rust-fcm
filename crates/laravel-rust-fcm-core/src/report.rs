@@ -287,32 +287,31 @@ impl SendError {
     }
 }
 
-/// Whether FCM's reply names this reason in any object among the details of its error, whatever its
-/// type. PHP: `MessagingApiExceptionConverter::isSenderIdMismatch()`, which reads the code from any
-/// detail.
-pub(crate) fn names_reason(errors: &Value, reason: &str) -> bool {
-    errors
-        .pointer("/error/details")
-        .and_then(Value::as_array)
-        .is_some_and(|details| {
-            details
-                .iter()
-                .any(|detail| detail.get("errorCode").and_then(Value::as_str) == Some(reason))
-        })
+/// Whether a detail of the error in FCM's reply holds one: the details are a list, as FCM writes them,
+/// or an object of details, as PHP reads either.
+fn any_detail(errors: &Value, holds: impl Fn(&Value) -> bool) -> bool {
+    match errors.pointer("/error/details") {
+        Some(Value::Array(details)) => details.iter().any(&holds),
+        Some(Value::Object(details)) => details.values().any(holds),
+        _ => false,
+    }
 }
 
-/// Whether FCM's reply names this reason among the details of its error, as it names `UNREGISTERED`.
-/// Only a detail FCM types as its error counts, and the words of the message are not read.
+/// Whether FCM's reply names this reason in a detail of its error, whatever its type. PHP:
+/// `MessagingApiExceptionConverter::isSenderIdMismatch()`, which reads the code from any detail.
+pub(crate) fn names_reason(errors: &Value, reason: &str) -> bool {
+    any_detail(errors, |detail| {
+        detail.get("errorCode").and_then(Value::as_str) == Some(reason)
+    })
+}
+
+/// Whether FCM's reply names this reason in a detail of its error that FCM types as its error. A
+/// detail of another service does not count, and the words of the message are not read.
 pub(crate) fn has_reason(errors: &Value, reason: &str) -> bool {
-    errors
-        .pointer("/error/details")
-        .and_then(Value::as_array)
-        .is_some_and(|details| {
-            details.iter().any(|detail| {
-                detail.get("@type").and_then(Value::as_str) == Some(FCM_ERROR)
-                    && detail.get("errorCode").and_then(Value::as_str) == Some(reason)
-            })
-        })
+    any_detail(errors, |detail| {
+        detail.get("@type").and_then(Value::as_str) == Some(FCM_ERROR)
+            && detail.get("errorCode").and_then(Value::as_str) == Some(reason)
+    })
 }
 
 /// The text with every occurrence of the secret replaced by `[not shown]`. Written back as a JSON
@@ -492,35 +491,34 @@ fn quiet_string(written: &str, secrets: &[&str]) -> Option<String> {
     Some(Value::String(quiet).to_string())
 }
 
-/// PHP's `preg_match('/((not.+valid)|invalid).+token/i', $message)`, read a line at a time as the expression
-/// does: `not`, then a character, then `valid`, then a character, then `token`; or `invalid`, then a
-/// character, then `token`.
+/// PHP's `preg_match('/((not.+valid)|invalid).+token/i', $message)`. The expression has no `u` flag: it
+/// reads bytes, `.` is one byte, inside a character too, and a new line ends what `.+` reaches. So:
+/// `not`, then a byte, then `valid`, then a byte, then `token`; or `invalid`, then a byte, then `token`.
 fn target_was_invalid(message: &str) -> bool {
-    message.lines().any(|line| {
-        let line = line.to_lowercase();
-        // `invalid`, then at least one character, then `token`.
-        if let Some(invalid) = line.find("invalid")
-            && line
-                .get(invalid + "invalid".len() + 1..)
-                .is_some_and(|rest| rest.contains("token"))
-        {
-            return true;
-        }
-        // `not`, then at least one character, then `valid`, then at least one character, then `token`.
-        let mut from = 0;
-        while let Some(not) = line[from..].find("not") {
-            let after_not = from + not + "not".len();
-            if let Some(valid) = line.get(after_not..).and_then(|rest| rest.find("valid"))
-                && valid > 0
-                && line
-                    .get(after_not + valid + "valid".len() + 1..)
-                    .is_some_and(|rest| rest.contains("token"))
-            {
-                return true;
-            }
-            from = after_not;
-        }
-        false
+    /// Whether `word` is written in `bytes` with at least one byte after `from`.
+    fn written_after(bytes: &[u8], from: usize, word: &[u8]) -> bool {
+        (from + 1..bytes.len().saturating_sub(word.len()) + 1).any(|at| &bytes[at..at + word.len()] == word)
+    }
+
+    /// Whether `first` is written in `bytes`, then at least one byte, then `second`.
+    fn then(bytes: &[u8], first: &[u8], second: &[u8]) -> bool {
+        first.len() <= bytes.len()
+            && (0..=bytes.len() - first.len())
+                .filter(|&at| &bytes[at..at + first.len()] == first)
+                .any(|at| written_after(bytes, at + first.len(), second))
+    }
+
+    message.split('\n').any(|line| {
+        let line = line.to_ascii_lowercase();
+        let bytes = line.as_bytes();
+
+        then(bytes, b"invalid", b"token")
+            || (3..=bytes.len()).any(|end| {
+                &bytes[end - 3..end] == b"not"
+                    && (end + 6..=bytes.len()).any(|valid| {
+                        &bytes[valid - 5..valid] == b"valid" && written_after(bytes, valid, b"token")
+                    })
+            })
     })
 }
 
@@ -763,6 +761,8 @@ mod tests {
         other("invalid");
         other("invalidtoken");
         invalid("invalid token");
+        // One byte, not one character: the expression has no `u` flag.
+        invalid("invalid\u{3000}token");
     }
 
     #[test]
@@ -969,6 +969,15 @@ mod tests {
 
         assert!(names_reason(&untyped, "SENDER_ID_MISMATCH"));
         assert!(!has_reason(&untyped, "SENDER_ID_MISMATCH"));
+
+        // PHP reads the details from an object as from a list.
+        let named = json!({ "error": { "details": { "mismatch": {
+            "@type": "type.googleapis.com/google.firebase.fcm.v1.FcmError",
+            "errorCode": "SENDER_ID_MISMATCH",
+        } } } });
+
+        assert!(names_reason(&named, "SENDER_ID_MISMATCH"));
+        assert!(has_reason(&named, "SENDER_ID_MISMATCH"));
     }
 
     #[test]

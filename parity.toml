@@ -30,7 +30,7 @@ hand_maintained = ["conformance/fixtures/differences.json"]
 
 [fixtures]
 # The counting rule is in conformance/README.md. The Go port follows this set with `kit parity sync`.
-count = 193
+count = 194
 source = "self"
 
 [parity]
@@ -604,6 +604,7 @@ tests = [
   "conformance/fixtures/errors.json#errors:send:403-sender-id-mismatch-untyped-detail",
   "conformance/fixtures/errors.json#errors:send:403-sender-id-mismatch-foreign-type",
   "crates/laravel-rust-fcm-core/tests/client.rs::a_member_named_twice_does_not_hide_the_token",
+  "conformance/fixtures/errors.json#errors:send:403-sender-id-mismatch-object-details",
 ]
 
 [[ability]]

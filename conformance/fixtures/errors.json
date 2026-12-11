@@ -551,6 +551,47 @@
             }
         },
         {
+            "id": "errors:send:403-sender-id-mismatch-object-details",
+            "in": {
+                "op": "send",
+                "message": {
+                    "calls": [
+                        [
+                            "token",
+                            "token"
+                        ]
+                    ]
+                },
+                "reply": {
+                    "status": 403,
+                    "body": "{\"error\":{\"code\":403,\"message\":\"Permission denied on resource project conformance-synthetic-project.\",\"status\":\"PERMISSION_DENIED\",\"details\":{\"mismatch\":{\"@type\":\"type.googleapis.com/google.firebase.fcm.v1.FcmError\",\"errorCode\":\"SENDER_ID_MISMATCH\"}}}}"
+                }
+            },
+            "out": {
+                "throws": {
+                    "class": "Kreait\\Firebase\\Exception\\Messaging\\SenderIdMismatch",
+                    "message": "Permission denied on resource project conformance-synthetic-project.",
+                    "errors": {
+                        "error": {
+                            "code": 403,
+                            "message": "Permission denied on resource project conformance-synthetic-project.",
+                            "status": "PERMISSION_DENIED",
+                            "details": {
+                                "mismatch": {
+                                    "@type": "type.googleapis.com/google.firebase.fcm.v1.FcmError",
+                                    "errorCode": "SENDER_ID_MISMATCH"
+                                }
+                            }
+                        }
+                    },
+                    "retry_after_seconds": null
+                },
+                "requests": 1,
+                "token_requests": 1,
+                "events": []
+            }
+        },
+        {
             "id": "errors:send:404",
             "in": {
                 "op": "send",

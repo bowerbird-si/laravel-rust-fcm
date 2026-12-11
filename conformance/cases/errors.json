@@ -95,6 +95,15 @@
             }
         },
         {
+            "id": "errors:send:403-sender-id-mismatch-object-details",
+            "op": "send",
+            "message": { "calls": [ [ "token", "token" ] ] },
+            "reply": {
+                "status": 403,
+                "body": "{\"error\":{\"code\":403,\"message\":\"Permission denied on resource project conformance-synthetic-project.\",\"status\":\"PERMISSION_DENIED\",\"details\":{\"mismatch\":{\"@type\":\"type.googleapis.com/google.firebase.fcm.v1.FcmError\",\"errorCode\":\"SENDER_ID_MISMATCH\"}}}}"
+            }
+        },
+        {
             "id": "errors:send:404",
             "op": "send",
             "message": { "calls": [ [ "token", "token" ] ] },
