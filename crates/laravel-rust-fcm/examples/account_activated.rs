@@ -45,8 +45,8 @@ impl AccountActivated {
 
 /// Forgets a device token FCM does not know any more, as the PHP README's listener does.
 ///
-/// The event says which token, and whether FCM says it is one to drop. It does not say which user: a
-/// device is found by its token.
+/// The event says which token, and whether FCM said it is not registered any more. It does not say
+/// which user: a device is found by its token.
 #[listener]
 pub async fn forget_expired_tokens(event: Event<NotificationFailed>) -> laravel::Result<()> {
     if let Some(token) = event.token()
