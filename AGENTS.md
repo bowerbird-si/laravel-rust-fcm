@@ -2,7 +2,7 @@
 
 Firebase Cloud Messaging push notifications, with a message builder and two notification channels that send through FCM HTTP v1 and report failed tokens.
 
-This package follows the bowerbird-si [package standards](https://github.com/bowerbird-si/package-kit/blob/35ab5a4f344e73b6d98b39c2ca04351b675607e7/STANDARDS.md)
+This package follows the bowerbird-si [package standards](https://github.com/bowerbird-si/package-kit/blob/23086d6ac61598f9590b1d93d0cfd0ee86e18a1d/STANDARDS.md)
 at the kit commit pinned in `kit.toml`. The skills in `.agents/skills/` teach the workflows; read the
 matching one before you start:
 
@@ -39,7 +39,9 @@ matching one before you start:
 
 | Path | What |
 | --- | --- |
-| `crates/laravel-rust-fcm/` | The crate |
+| `crates/laravel-rust-fcm-core/` | The framework-free crate: the message builder, the HTTP v1 client, the token |
+| `crates/laravel-rust-fcm/` | The Laravel for Rust adapter: the channels, the config, the provider, the fake |
+| `fuzz/` | The `cargo-fuzz` targets, outside the workspace; see `design/fuzzing.md` |
 | `docs/` | User documentation, published on oss.bowerbird.si |
 | `design/` | Specs, decisions, threat model |
 | `conformance/` | The PHP oracle |
