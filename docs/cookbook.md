@@ -156,7 +156,7 @@ async fn remind(tokens: Vec<String>) -> laravel::Result<()> {
 **How it works and pitfalls:**
 
 - `send_multicast` never fails for a refusal of one token: each is a report. It fails when no token is left after the empty ones are taken out.
-- `fcm.send(&message)` sends to the message's own target and gives FCM's reply, or fails with the failure of that target.
+- `fcm.send(&message)` sends to the message's own target and gives FCM's reply, or fails with the failure of that target. A reply that quotes the access token is not given back: the result is then an object that says so.
 - `fcm.validate(&message)` asks FCM whether it would take the message, without sending it.
 - Nothing dispatches an event here: the channels do that. Read the report instead.
 - The reports come in the order of the tokens.

@@ -121,7 +121,8 @@ message.
   `a_json_reply_quoted_whole_does_not_repeat_the_token_in_any_spelling`). The same is done for the
   words of a transport that failed (`what_the_transport_says_is_not_repeated_either`). What came
   back for a success is returned as it was, unless it quotes a token: then none of it is returned
-  (`a_success_that_quotes_the_token_is_not_given_back`).
+  (`a_success_that_quotes_the_token_is_not_given_back`). What is looked for is the token as it was
+  sent, in one piece: one that a reply splits over two strings is not found.
 - A `Retry-After` header that is neither a number of seconds nor an HTTP date gives no wait. A number
   too large for a `Duration`, a year outside 1970 to 9999, and an hour, minute or second that
   overflows give no wait either (`retry_after_is_seconds_or_a_date`). The reader is lenient, as
@@ -207,6 +208,8 @@ These are the application's decisions, and the package cannot make them:
   refused only when FCM says so. The package believes FCM's `401`.
 - A token the endpoint gives again after refusing it is carried by the next send. The package drops
   what it refused and cannot know a repeated token from a new one.
+- A reply that splits the token over two strings returns both pieces in a failure's diagnostic. The
+  package leaves out the token as it was sent, in one piece, and nothing else.
 - The package trusts an address that is `http` on loopback to be a local server. Another process on the
   same machine can listen there first, and would read the token.
 - The bound of sixteen requests is on one call, and a multicast holds a payload and a report for each

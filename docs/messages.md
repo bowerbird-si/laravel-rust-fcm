@@ -125,7 +125,7 @@ async fn send(transport: impl laravel_rust_fcm_core::Transport) -> Result<(), la
     let client = Client::new(transport, account);
     let message = FcmMessage::new().token("a-device-token");
 
-    // FCM's reply for the message, or the failure of the token.
+    // FCM's reply for the message, an object that says the reply quoted the token, or the failure.
     let _reply = client.send(&message).await?;
 
     Ok(())
