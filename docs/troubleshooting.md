@@ -24,8 +24,8 @@ The error names the setting:
 - `its `type` is not `service_account``, or a field of the key is missing: the file is not a service-account key. Download one from Google's console.
 - `FCM_ENDPOINT: the endpoint is not an address the client can post a secret to: …`, or the same for `FCM_TOKEN_ENDPOINT`. The message says what is wrong: the address has to be `https`, or `http` on a loopback address written as one, without a user, a password, a query or a fragment. `http://localhost:8080` is refused. Write `http://127.0.0.1:8080`.
 - `fcm.timeout and fcm.connect_timeout have to be above zero`.
-- ``FCM_SENDERS entries have to be `name=path` to a service-account key file``: an entry has no `=`, no name or no path.
-- `FCM_SENDERS names the sender … twice`: two entries give one name.
+- ``FCM_SENDERS entries have to be `name=path` to a service-account key file``: an entry has no `=`, no name that is one or no path, or holds the JSON of a key where a path belongs. The JSON is never repeated.
+- `the sender … is named twice`: two entries give one name, or a sender added in code has the name of one.
 
 ## The send fails with `no FCM sender is named …`
 
@@ -48,13 +48,13 @@ The error names what is wrong with the message, as an exception PHP throws out o
 
 **Fix:** check that the key is the key of the project the devices are registered in, and that the project may send: [Google's documentation for FCM](https://firebase.google.com/docs/cloud-messaging) lists what to enable on a project and what the service account needs.
 
-A token FCM refused is forgotten and asked for again, so one that expired early costs one request and not the sender.
+A token FCM refused is forgotten and asked for again, and the request goes once more with the next token, so one that expired early costs one request and not the sender. A `401` for the Apple or the web push credentials is not about the token: check those.
 
 ## FCM answered 404 for some tokens
 
 **Cause:** FCM answered `404`, the kind `NotFound`. When its reply says `UNREGISTERED`, FCM does not know those tokens any more: the app was uninstalled. A `404` that does not say so speaks of something else: a gateway, or a wrong project in the key. It then comes for every token at once.
 
-**Fix:** listen for `NotificationFailed` and drop the tokens where `is_unusable_token()` holds. A send to them never succeeds again. Where `is_unknown_token()` holds and `is_unusable_token()` does not, drop nothing and look at the project and the network. See [Forget expired tokens](cookbook.md#forget-expired-tokens).
+**Fix:** listen for `NotificationFailed` and drop the tokens where `is_unregistered_token()` holds. A send to them never succeeds again. Where `is_unknown_token()` holds and `is_unregistered_token()` does not, drop nothing: a `404` that does not speak of the token is the network's or the project's, and a sender mismatch means the token belongs to another project, where it is in order. See [Forget expired tokens](cookbook.md#forget-expired-tokens).
 
 ## FCM answered 400 with `Invalid JSON payload received. Unknown name …`
 
@@ -64,7 +64,7 @@ A token FCM refused is forgotten and asked for again, so one that expired early 
 
 ## FCM answered 429, 500, 502 or 503
 
-**Cause:** the quota is used up, or FCM is unavailable. The kinds are `QuotaExceeded`, `ServerError` and `ServerUnavailable`. The first and the last carry a `retry_after()` when FCM says how long to wait; a `502` that does not asks for thirty seconds.
+**Cause:** the quota is used up, or FCM is unavailable. The kinds are `QuotaExceeded`, `ServerError` and `ServerUnavailable`. The first and the last carry a `retry_after()` when FCM says how long to wait; a `502` whose body is not JSON asks for thirty seconds, as PHP's SDK answers.
 
 **Fix:** wait for `retry_after()` and send again. The channel reports each refusal of a token as an event and the send succeeds, so the queue does not retry the notification, queued or not. To send again, keep the notification and send it once the wait has passed.
 

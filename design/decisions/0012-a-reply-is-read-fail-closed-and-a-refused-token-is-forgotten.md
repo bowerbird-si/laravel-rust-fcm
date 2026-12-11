@@ -16,15 +16,19 @@ control character in it, or a lifetime that never ends.
 - A body over 64 KiB is refused by every reader, and its text is not quoted.
 - A token is taken only when a request can carry it: the bearer syntax of RFC 6750, and no longer
   than 4 KiB. It is kept for at most a day, whatever the endpoint says.
-- FCM's `401` refuses the token: it is forgotten, and the request that got the refusal goes once more
-  with the next token. FCM took nothing from the first attempt, so nothing is sent twice.
-- A failure's text does not repeat the token the request carried, and a token endpoint's error does
-  not repeat the assertion: an occurrence is replaced by `[not shown]`.
+- FCM's `401` refuses the token when it carries no reason `THIRD_PARTY_AUTH_ERROR`, which is its answer
+  for the Apple or the web push credentials. A refused token is forgotten, and the request that got
+  the refusal goes once more with the next token, when the endpoint gives another one. FCM reported
+  not to have taken the first attempt, so nothing is sent twice. When the endpoint gives the same token
+  again it is forgotten too, and a token refused again on the second attempt is forgotten as well.
+- A failure, a success and the words of a transport that failed repeat neither the token the requests
+  carried nor the assertion: an occurrence is replaced by `[not shown]`, in the name of a member of a
+  JSON object as in its value.
 
 ## Consequences
 
 - The rows `client.replies.redirect` and `client.auth.refused-token` are `diverged` in `parity.toml`,
   and the README lists them. `errors:send:401` is in `differences.json`: the port asks the token
   endpoint twice where PHP asks once.
-- `HttpRequest` and `HttpResponse` print no header value and no body, so a transport that logs what
-  it carries shows no token.
+- `HttpRequest` and `HttpResponse` print no header and no body: a request shows where it goes and the
+  lengths, a reply the status and the lengths. A transport that logs what it carries shows no token.

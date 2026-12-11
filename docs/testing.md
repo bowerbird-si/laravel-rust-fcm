@@ -52,7 +52,7 @@ The failures a fake can answer with:
 
 | `Failure` | What FCM said |
 | --- | --- |
-| `NotFound` | It does not know the token: the app was unregistered, it says with `404` and `UNREGISTERED`. `is_unusable_token()` holds. |
+| `NotFound` | It does not know the token: the app was unregistered, it says with `404` and `UNREGISTERED`. `is_unregistered_token()` holds. |
 | `InvalidToken` | The token is not a valid one. |
 | `SenderIdMismatch` | The token belongs to another project. |
 | `QuotaExceeded` | The quota is used up; wait half a minute. |
@@ -99,7 +99,7 @@ use laravel::notification;
 
 async fn the_listener_runs(application: &laravel::Application, user: &User) -> laravel::Result<()> {
     let fake = laravel_rust_fcm::testing::fake().await?;
-    fake.fail_token("expired-token", laravel_rust_fcm::Failure::NotFound);
+    fake.fail_token("expired-token", laravel_rust_fcm::testing::Failure::NotFound);
     let events = event::fake();
 
     notification::to(user).send(SignedUp).await?;

@@ -90,7 +90,7 @@ impl AccountActivated {
 | `->android([...])` | `.android(serde_json::json!([...]))` |
 | `->ios([...])` | `.ios(serde_json::json!([...]))` |
 | `->notification(new FcmNotification(title: 'x'))` | `.notification(Notification::new().title("x"))` |
-| `->name(null)`, and the same for `token`, `topic`, `condition`, `data`, `custom`, `android` and `ios`: empty the field | `.clear(MessageField::Name)`, with `Token`, `Topic`, `Condition`, `Data`, `Custom`, `Android`, `Ios` or `Webpush` |
+| `->name(null)`, and the same for `token`, `topic`, `condition`, `android` and `ios`: empty the field | `.clear(MessageField::Name)`, with `Token`, `Topic`, `Condition`, `Android`, `Ios` or `Webpush` |
 | `->usingClient($client)` | `.using_client("name")`, with the sender named in `FCM_SENDERS` |
 | `$message->toArray()`, `json_encode($message)` | `message.to_value()?`, `message.to_json()?` |
 | `new FcmNotification(title: ..., body: ..., image: ...)`, `FcmNotification::create()->title('x')` | `Notification::new().title("x").body("y").image("z")` |
@@ -106,10 +106,10 @@ impl AccountActivated {
 | `$report->target()->value()` | `report.target().value()` |
 | `$report->isFailure()`, `->result()`, `->error()` | `report.is_failure()`, `report.result()`, `report.error()` |
 | `$report->messageTargetWasInvalid()` | `report.target_was_invalid()` |
-| `$report->messageWasSentToUnknownToken()` | `report.was_sent_to_unknown_token()`, PHP's rule: any `404`. To drop a token, `report.was_sent_to_unusable_token()`: it holds only when FCM spoke about the token. |
+| `$report->messageWasSentToUnknownToken()` | `report.was_sent_to_unknown_token()`, PHP's rule: any `404`, or a sender mismatch. To drop a token, `report.was_sent_to_unregistered_token()`: it holds only for a device FCM said is not registered. |
 | `$report->validTokens()`, `->unknownTokens()`, `->invalidTokens()` | `report.valid_tokens()`, `.unknown_tokens()`, `.invalid_tokens()` |
 | `Messaging::send()`, `->sendMulticast()`, `->validate()` | `Fcm::send()`, `Fcm::send_multicast()`, `Fcm::validate()`, or the same on the core crate's `Client` |
-| `Messaging::sendAll()` | `Client::send_all()`, on the core crate |
+| `Messaging::sendAll($messages, $validateOnly)` | `Client::send_all()`, on the core crate. It sends: `$validateOnly` has no counterpart; `validate` asks for one message. |
 
 ## The listener
 
@@ -143,7 +143,7 @@ use laravel_rust_fcm::NotificationFailed;
 #[listener]
 pub async fn forget_expired_tokens(event: Event<NotificationFailed>) -> laravel::Result<()> {
     if let Some(token) = event.token()
-        && event.is_unusable_token()
+        && event.is_unregistered_token()
     {
         // Delete the device that has this token.
         tracing::info!(token, "FCM does not know the device token any more");
@@ -155,7 +155,7 @@ pub async fn forget_expired_tokens(event: Event<NotificationFailed>) -> laravel:
 
 ## Every difference
 
-Seventeen rows of the coverage matrix differ on purpose. [`parity.toml`](../parity.toml) has them with their reasons.
+Eighteen rows of the coverage matrix differ on purpose. [`parity.toml`](../parity.toml) has them with their reasons.
 
 - **The event carries the token, not the notifiable.** `$event->notifiable` and `$event->notification` have no counterpart: Laravel for Rust hands a channel only the route and the message. The event has the channel, the token or the topic, and the failure. Find the device by its token, as the PHP listener does with `where('push_token', ...)`.
 - **The channels return nothing.** `FcmChannel::send()` returns a collection of reports and `FcmTopicChannel::send()` FCM's reply. Nothing reads either, and the channels here return `()`. `Fcm::send_multicast` gives the report of every token; `Fcm::send` gives FCM's reply.
@@ -166,10 +166,11 @@ Seventeen rows of the coverage matrix differ on purpose. [`parity.toml`](../pari
 - **No `FcmResource`.** A resource of your own extends PHP's abstract `FcmResource`. Here a typed option is a struct that serialises to a JSON object, passed with `serde_json::to_value`.
 - **One scope.** The token of PHP's SDK carries eight Google scopes. This package asks for `https://www.googleapis.com/auth/firebase.messaging` alone. Nothing else changes in the request.
 - **Its own settings.** The PHP package reads none. `FCM_CREDENTIALS` replaces `FIREBASE_CREDENTIALS`; `FCM_SENDERS`, `FCM_ENDPOINT`, `FCM_TOKEN_ENDPOINT`, `FCM_TIMEOUT` and `FCM_CONNECT_TIMEOUT` are new.
-- **The channels are made by the framework.** `new FcmChannel($events, $client)` has no counterpart: `FcmServiceProvider` registers the channels, and Laravel for Rust gives them the dispatcher and the senders.
-- **The topic a notifiable is routed to is the only target.** PHP sends to a condition or a token the message's options name, before the topic. The channel here leaves those out.
+- **The channels are made by the framework.** `new FcmChannel($events, $client)` has no counterpart: `FcmServiceProvider` registers the senders and their transport, and the framework's notification macros name the channels.
+- **The topic a notifiable is routed to is the only target on the wire.** PHP sets that topic and sends the message as it stands: a `token` or a `condition` the options name goes on the wire with it, and so does a `topic` of the options. The channel here leaves every other target out.
 - **Only a `2xx` is a success.** A `3xx` reply with a JSON body is a failure here; PHP takes it for a success.
-- **A token FCM refuses is forgotten.** After a `401` the port asks for another token and sends the request once more with it. PHP keeps the token.
+- **A token FCM refuses is forgotten.** After a `401` that refuses the token the port asks for another and sends the request once more with it, once. PHP keeps the token. A `401` for the Apple or the web push credentials is reported, as in PHP.
+- **`sendAll` sends only.** PHP's `sendAll($messages, $validateOnly)` can ask FCM without sending. `Client::send_all` sends.
 - **A minute before the token expires, not ten seconds.** PHP's `google/auth` asks again ten seconds before; the port a minute.
 
 ## Traps
@@ -179,7 +180,7 @@ Seventeen rows of the coverage matrix differ on purpose. [`parity.toml`](../pari
 - **A list is not a map.** `data([0 => 'a', 1 => 'b'])` becomes a JSON list in PHP, which FCM refuses. Here such keys stay object keys, `{"0":"a","1":"b"}`.
 - **A token that is empty is no target.** `['', 'token']` sends to `token` alone. A list of empty tokens only fails the send, as PHP's `InvalidArgument` does.
 - **`null` is `None`.** A notifiable that returns `null` from `routeNotificationForFcm()` receives nothing. Return `None` from `route()`.
-- **Any `404` is an unknown token, by PHP's rule.** `is_unknown_token()` keeps that rule, and a gateway or a wrong project answers `404` too. Drop a token on `is_unusable_token()`, which holds only when FCM said the token is not registered or belongs to another project.
+- **Any `404` is an unknown token, by PHP's rule.** `is_unknown_token()` keeps that rule, and a gateway or a wrong project answers `404` too; a sender mismatch is in it as well. Drop a token on `is_unregistered_token()`, which holds only for a device FCM said is not registered.
 - **Sixteen requests at a time.** PHP puts every request of a multicast on the wire at once. The port keeps sixteen in flight, in rounds of the 500 tokens of `TOKENS_PER_REQUEST`. A send to 500 tokens takes a few seconds.
 - **The message is checked early.** A reserved key in the data fails while the notification is built, before anything is queued. In PHP the same message throws out of the channel's `send()`.
 - **Test with the fake.** PHP's tests mock the `Messaging` contract. Here `laravel_rust_fcm::testing::fake()` records what was sent and needs no key. See [Testing](testing.md).

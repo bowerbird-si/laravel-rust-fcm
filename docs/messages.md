@@ -54,7 +54,7 @@ The calls, and what they set:
 | `webpush(object)` | The web push options, under `webpush`. |
 | `using_client(name)` | The sender that sends it, when the application has more than one. See [Pick another sender](cookbook.md#pick-another-sender). |
 
-PHP's setters take `null` to empty a field. `clear` does that here: `message.clear(MessageField::Name)`. `Notification::clear(NotificationField::Title)` does the same for a title, a body or an image.
+PHP's setters take `null` to empty a field. `clear` does that here: `message.clear(MessageField::Name)`, and `notification.clear(NotificationField::Title)` for a title, a body or an image. The data and the custom options are emptied with `data([])` and `custom(json!({}))`, as in PHP. PHP's `data(null)` and `custom(null)` throw, and have no counterpart.
 
 The options of `android()`, `ios()` and `webpush()` are FCM's own fields, as [Google documents them](https://firebase.google.com/docs/reference/fcm/rest/v1/projects.messages). They take a `serde_json::Value`, so a struct of your own goes through `serde_json::to_value`:
 
@@ -110,7 +110,7 @@ A message is checked while the notification is built, so a refusal fails before 
 - A key of `data` that FCM reserves: `from`, `message_type`, and anything starting with `google` or `gcm`, whatever the case.
 - `custom()` given something that is not a JSON object.
 - A section of `apns` that is not an object: `headers`, `payload`, the `aps` inside the payload, or `fcm_options`.
-- What `android()`, `ios()` and `webpush()` were given is written as it stands, as PHP's `custom()` writes it. Give them an object: FCM refuses a message whose `android` or `apns` is not one.
+- What `android()`, `ios()` and `webpush()` were given is written as it stands, as PHP's `custom()` writes it, with one exception: an `apns` that is not an object is read as no options, and the two APNs fields are written over it, as PHP's pipeline does. Give them an object.
 - A send to a message with neither a token, a topic nor a condition.
 
 ## Without a framework
@@ -144,11 +144,11 @@ async fn multicast(client: &Client<impl laravel_rust_fcm_core::Transport>) {
         .await
         .expect("a report");
 
-    // The tokens to send to again; the ones FCM answered `404` for, by PHP's rule; and the ones FCM
-    // spoke about itself, which are the ones to drop.
+    // The tokens to send to again; the ones FCM answered `404` for or said belong to another
+    // project, by PHP's rule; and the ones FCM said are not registered, which are the ones to drop.
     let _valid = report.valid_tokens();
     let _unknown = report.unknown_tokens();
-    let _unusable = report.unusable_tokens();
+    let _unregistered = report.unregistered_tokens();
 }
 ```
 
@@ -158,8 +158,8 @@ A failure FCM reported for one target is in its report, as the PHP SDK keeps it 
 | --- | --- | --- |
 | `400` | `InvalidMessage` | The message is wrong. The message text says which field. |
 | `401`, `403` | `AuthenticationError` | The key, the project, or the permission to send. |
-| `403` with a sender mismatch | `SenderIdMismatch` | The token belongs to another project: drop it. |
-| `404` | `NotFound` | A token FCM does not know when the reply says `UNREGISTERED`: drop it. Another `404` speaks of something else, a gateway or a wrong project. `is_unusable_token()` tells the two apart. |
+| `403` with a sender mismatch | `SenderIdMismatch` | The token belongs to another project: the configuration names the wrong sender. Nothing to drop. |
+| `404` | `NotFound` | A device FCM said is not registered, when the reply carries `UNREGISTERED`: drop it. Another `404` speaks of something else, a gateway or a wrong project. `is_unregistered_token()` tells the two apart. |
 | `429` | `QuotaExceeded` | Wait for `retry_after()`, then send again. |
 | `500` | `ServerError` | Send again later. |
 | `502`, `503` | `ServerUnavailable` | Wait for `retry_after()`, then send again. |

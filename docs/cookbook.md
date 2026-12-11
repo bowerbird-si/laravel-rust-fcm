@@ -8,7 +8,7 @@ All of them start from [Getting started](getting-started.md): the provider is re
 
 **Goal:** stop sending to devices FCM does not know any more, and remove their tokens from your records.
 
-A token FCM refuses does not fail the send. The channel dispatches a `NotificationFailed` event for it, and the send succeeds. The event says which token, and whether FCM said of it that it is one to drop.
+A token FCM refuses does not fail the send. The channel dispatches a `NotificationFailed` event for it, and the send succeeds. The event says which token, and whether FCM said it is not registered any more.
 
 **Setup:** a listener. Laravel discovers `#[listener]` functions in your application's library crate, so this is all it takes:
 
@@ -22,7 +22,7 @@ use laravel_rust_fcm::NotificationFailed;
 #[listener]
 pub async fn forget_expired_tokens(event: Event<NotificationFailed>) -> laravel::Result<()> {
     if let Some(token) = event.token()
-        && event.is_unusable_token()
+        && event.is_unregistered_token()
     {
         // Delete the device that has this token.
         tracing::info!(token, "FCM does not know the device token any more");
@@ -35,8 +35,8 @@ pub async fn forget_expired_tokens(event: Event<NotificationFailed>) -> laravel:
 **How it works and pitfalls:**
 
 - `event.token()` is `Some` for a message that went to a device token. `event.topic()` is `Some` for a topic.
-- `event.is_unusable_token()` holds when FCM spoke about the token itself: it is not registered any more (`404`, with the reason `UNREGISTERED`), or it belongs to another Firebase project (`403`, a sender mismatch). These are the tokens to drop.
-- `event.is_unknown_token()` is PHP's wider rule: it holds for any `404`. A gateway or a wrong project answers `404` for every token at once, so deleting on it can empty the list of devices. Go by `is_unusable_token()`.
+- `event.is_unregistered_token()` holds when FCM said the token is not registered any more: `404`, with the reason `UNREGISTERED` in the details of its error. These are the tokens to drop, and a topic is never one of them.
+- `event.is_unknown_token()` is PHP's wider rule: it holds for any `404`, and for a sender mismatch. A gateway or a wrong project answers `404` for every token at once, and a sender mismatch says the token belongs to another project, where it is in order. Go by `is_unregistered_token()`.
 - `event.error()` is the failure itself. A `400` means the message was wrong, not the token: `error.is_invalid_token()` tells the two apart.
 - `event.channel` is `"fcm"` or `"fcm-topic"`.
 - The event holds the token and not the notifiable, because Laravel for Rust hands a channel only the route and the message. Find the device by its token.
@@ -143,8 +143,8 @@ async fn remind(tokens: Vec<String>) -> laravel::Result<()> {
 
     // The tokens to send to again.
     let _valid = report.valid_tokens();
-    // The tokens to drop: the ones FCM said are not registered, or belong to another project.
-    for token in report.unusable_tokens() {
+    // The tokens to drop: the ones FCM said are not registered any more.
+    for token in report.unregistered_tokens() {
         // Delete the device that has this token.
         let _token = token;
     }
@@ -160,7 +160,7 @@ async fn remind(tokens: Vec<String>) -> laravel::Result<()> {
 - `fcm.validate(&message)` asks FCM whether it would take the message, without sending it.
 - Nothing dispatches an event here: the channels do that. Read the report instead.
 - The reports come in the order of the tokens.
-- `unknown_tokens()` is PHP's rule, any `404`: a gateway or a wrong project answers `404` for every token at once. Drop `unusable_tokens()`, the ones FCM spoke about itself.
+- `unknown_tokens()` is PHP's rule, any `404` or a sender mismatch: a gateway or a wrong project answers `404` for every token at once. Drop `unregistered_tokens()`, the devices FCM said are not registered.
 
 ## Pick another sender
 

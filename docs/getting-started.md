@@ -108,7 +108,7 @@ use laravel::notification;
 use crate::notifications::AccountActivated;
 
 async fn activate(user: &User) -> laravel::Result<&'static str> {
-    // Waits until FCM has answered for every token. A refusal of a token is an event, not an error.
+    // Waits until every token has its answer: FCM's, or a failure that says why nothing was sent to it.
     notification::to(user).send(AccountActivated).await?;
 
     Ok("Activated")
@@ -129,7 +129,7 @@ What happens then:
 1. The message is checked. A message FCM would refuse, such as one with a reserved key in its data, fails now, before anything is sent.
 2. The access token is fetched once and reused for about an hour.
 3. One request goes to FCM for each device token, sixteen at a time.
-4. A token FCM refuses does not fail the send. It dispatches a `NotificationFailed` event; see [Forget expired tokens](cookbook.md#forget-expired-tokens).
+4. A token FCM refuses does not fail the send. It dispatches a `NotificationFailed` event; see [Forget expired tokens](cookbook.md#forget-expired-tokens). So does a token nothing was sent to, when the access token could not be had.
 
 ## Next
 

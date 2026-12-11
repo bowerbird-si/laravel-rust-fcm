@@ -196,7 +196,7 @@ tests = [
 
 [[ability]]
 id = "message.nullable-setters"
-upstream = "name(), token(), topic(), condition(), data(), custom(), android() and ios() take null to empty the field"
+upstream = "name(), token(), topic(), condition(), android() and ios() take null to empty the field. data(null) and custom(null) throw, in data() and in toArray(), and are no model"
 status = "covered"
 core = false
 tests = [
@@ -319,7 +319,7 @@ id = "channel.construct"
 upstream = "new FcmChannel(Dispatcher $events, Messaging $client)"
 status = "diverged"
 core = false
-reason = "The framework makes the channel and gives it the event dispatcher and the senders: nothing is constructed by hand. `FcmServiceProvider` is what registers it."
+reason = "The framework's notification macros name the channel, which is a unit: nothing is constructed by hand. `FcmServiceProvider` registers the senders and their transport, and the framework gives the channel the event dispatcher."
 tests = [
   "crates/laravel-rust-fcm/tests/cookbook.rs::a_notification_reaches_fcm_with_the_token_the_user_gives",
   "crates/laravel-rust-fcm/tests/provider.rs::a_key_given_as_a_file_is_read_from_the_file",
@@ -424,7 +424,7 @@ id = "topic-channel.construct"
 upstream = "new FcmTopicChannel(Dispatcher $events, Messaging $client)"
 status = "diverged"
 core = false
-reason = "The framework makes the channel and gives it the event dispatcher and the senders: nothing is constructed by hand. `FcmServiceProvider` is what registers it."
+reason = "The framework's notification macros name the channel, which is a unit: nothing is constructed by hand. `FcmServiceProvider` registers the senders and their transport, and the framework gives the channel the event dispatcher."
 tests = [
   "crates/laravel-rust-fcm/tests/conformance.rs::the_topic_channel_matches_php",
 ]
@@ -445,10 +445,10 @@ tests = [
 
 [[ability]]
 id = "topic-channel.send.route-wins"
-upstream = "$message->topic($topic), then send(): an option of the message that names a condition or a token is sent to, as the SDK picks a condition, then a token, before a topic"
+upstream = "$message->topic($topic), then send(): the message goes on the wire as it stands, a token or a condition its options name included, and FCM chooses the target"
 status = "diverged"
 core = false
-reason = "The topic a notifiable is routed to is the only target: `to_topic` leaves `token` and `condition` out of the message. In PHP a producer of message options could send elsewhere in the project."
+reason = "The topic a notifiable is routed to is the only target on the wire: `to_topic` leaves `token` and `condition` out of the message, and a `topic` of the options gives way to the route's. In PHP a producer of message options could put another target of the project on the wire."
 tests = [
   "crates/laravel-rust-fcm-core/tests/client.rs::a_topic_send_goes_to_that_topic_whatever_the_message_names",
   "crates/laravel-rust-fcm/tests/safety.rs::the_topic_a_notifiable_is_routed_to_wins_over_the_message",
@@ -513,9 +513,10 @@ tests = [
 
 [[ability]]
 id = "client.send-all"
-upstream = "Messaging::sendAll($messages): each message to its own target, one request each, one report each"
-status = "covered"
+upstream = "Messaging::sendAll($messages, bool $validateOnly = false): each message to its own target, one request each, one report each"
+status = "diverged"
 core = false
+reason = "`Client::send_all` sends the messages. PHP's `$validateOnly` has no counterpart there: `validate` asks FCM about one message."
 tests = [
   "crates/laravel-rust-fcm-core/tests/client.rs::send_all_sends_each_message_to_its_own_target",
 ]
@@ -642,7 +643,7 @@ id = "client.auth.refused-token"
 upstream = "FCM's 401: the report says AuthenticationError, and the cached token is kept"
 status = "diverged"
 core = false
-reason = "The token FCM refused is forgotten and asked for again, and the request that got the refusal goes once more with the next token: one that expired early costs one request, and not the life of the sender. A token is also kept for at most a day, and only when a request can carry it."
+reason = "A token FCM refused with `401`, and not for the Apple or the web push credentials, is forgotten and asked for again, and the request that got the refusal goes once more with the next token: one that expired early costs one request, and not the life of the sender. When the endpoint gives the same token again, or refuses the new one too, nothing is sent twice and no refused token is kept. A token is also kept for at most a day, and only when a request can carry it."
 tests = [
   "crates/laravel-rust-fcm-core/tests/client.rs::a_token_fcm_refuses_is_forgotten_and_the_request_goes_once_more_with_the_next",
   "crates/laravel-rust-fcm-core/tests/client.rs::a_token_is_taken_only_when_a_request_can_carry_it",

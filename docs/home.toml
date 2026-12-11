@@ -8,7 +8,7 @@ text = "Notification, data, Android, Apple and web push options, a token, a topi
 
 [[feature]]
 title = "Two channels"
-text = "FcmChannel sends to a notifiable's device tokens and FcmTopicChannel to a topic. They queue and retry like the framework's own channels."
+text = "FcmChannel sends to a notifiable's device tokens and FcmTopicChannel to the topic it is routed to. They queue like the framework's own channels: a job that fails is retried by the queue, and a token FCM refuses is an event."
 
 [[feature]]
 title = "Every refused token reported"
@@ -16,7 +16,7 @@ text = "A token FCM refuses does not fail the send. It dispatches a Notification
 
 [[feature]]
 title = "Talks to FCM itself"
-text = "No SDK in between: the service account signs its assertion, the access token is cached until it nearly expires, and each request carries what the PHP pipeline sends."
+text = "No SDK in between: the service account signs its assertion, the access token is cached until it nearly expires, and each request carries what the PHP pipeline sends to FCM."
 
 [[feature]]
 title = "The key stays a secret"
@@ -40,4 +40,4 @@ code = "notification::to(&Topic::new(\"news\")).send(BlogCreated).await?;"
 
 [[example]]
 title = "Drop the tokens FCM does not know"
-code = "#[listener]\nasync fn forget_expired_tokens(event: Event<NotificationFailed>) -> laravel::Result<()> {\n    if let Some(token) = event.token()\n        && event.is_unusable_token()\n    {\n        // Delete the device that has this token.\n    }\n\n    Ok(())\n}"
+code = "#[listener]\nasync fn forget_expired_tokens(event: Event<NotificationFailed>) -> laravel::Result<()> {\n    if let Some(token) = event.token()\n        && event.is_unregistered_token()\n    {\n        // Delete the device that has this token.\n    }\n\n    Ok(())\n}"
