@@ -203,6 +203,7 @@ fn php_threw(throws: &Value, error: &Error) -> bool {
 /// `errors.json`: what a reply from FCM becomes, one status and body at a time.
 #[tokio::test]
 async fn fcm_failures_match_php() {
+    let differences: Value = serde_json::from_str(DIFFERENCES).expect("the differences are JSON");
     let mut replayed = 0;
     for case in group(ERRORS) {
         let operation = case.input["op"].as_str().expect("an operation");
@@ -210,6 +211,7 @@ async fn fcm_failures_match_php() {
             continue;
         }
         replayed += 1;
+        let expected = expected(&case, &differences);
         let scripted = match case.input["replies"].as_array() {
             Some(replies) => replies.iter().map(reply).collect(),
             None => vec![reply(&case.input["reply"])],
@@ -225,7 +227,7 @@ async fn fcm_failures_match_php() {
                 .map(|report| json!({"report": summary(&report)})),
         };
 
-        if let Some(throws) = case.output.get("throws") {
+        if let Some(throws) = expected.get("throws") {
             let error = outcome.expect_err(&format!("{}: PHP throws", case.id));
             if case.input["reply"].get("request_error").is_some() {
                 // A request that broke off has no reply, as one that could not connect has none. The port
@@ -260,17 +262,17 @@ async fn fcm_failures_match_php() {
         } else {
             let outcome = outcome.unwrap_or_else(|error| panic!("{}: the port failed: {error}", case.id));
             assert!(
-                equivalent(&case.output["outcome"], &outcome),
+                equivalent(&expected["outcome"], &outcome),
                 "{}: the port saw another outcome\nPHP:  {}\nport: {outcome}",
                 case.id,
-                case.output["outcome"]
+                expected["outcome"]
             );
         }
         let requests = script.fcm_requests().len();
-        assert_eq!(requests, count(&case.output["requests"]), "{}: requests", case.id);
+        assert_eq!(requests, count(&expected["requests"]), "{}: requests", case.id);
         assert_eq!(
             script.token_requests(),
-            count(&case.output["token_requests"]),
+            count(&expected["token_requests"]),
             "{}: token requests",
             case.id
         );

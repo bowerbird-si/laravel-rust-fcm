@@ -24,7 +24,10 @@ pub(crate) fn assertion(account: &ServiceAccount, audience: &str, now: u64) -> R
     }
     let mut claims = Map::new();
     claims.insert("iss".into(), Value::String(account.client_email().into()));
-    claims.insert("exp".into(), Value::from(now + TOKEN_LIFETIME.as_secs()));
+    claims.insert(
+        "exp".into(),
+        Value::from(now.saturating_add(TOKEN_LIFETIME.as_secs())),
+    );
     claims.insert(
         "iat".into(),
         Value::from(now.saturating_sub(ISSUED_AT_SKEW.as_secs())),
@@ -86,6 +89,18 @@ impl TokenCache {
             });
         }
     }
+
+    /// Forgets the token when it is the one held: FCM refused it, so the next request asks for another.
+    /// A newer token another send kept stays.
+    pub(crate) fn invalidate(&self, refused: &str) {
+        if let Ok(mut slot) = self.0.lock()
+            && slot
+                .as_ref()
+                .is_some_and(|cached| cached.access_token.as_str() == refused)
+        {
+            *slot = None;
+        }
+    }
 }
 
 #[cfg(test)]
@@ -107,5 +122,27 @@ mod tests {
         assert!(cache.get(1_000 + 3_600 - 61).is_some());
         assert!(cache.get(1_000 + 3_600 - 60).is_none(), "the margin has started");
         assert_eq!(super::super::REFRESH_MARGIN, Duration::from_secs(60));
+    }
+
+    #[test]
+    fn a_refused_token_is_forgotten_and_a_newer_one_stays() {
+        let cache = TokenCache::new();
+        cache.set("first".into(), 1_000 + 3_600);
+
+        cache.invalidate("another");
+        assert!(
+            cache.get(1_000).is_some(),
+            "another token was not the one refused"
+        );
+
+        cache.invalidate("first");
+        assert!(cache.get(1_000).is_none(), "the refused token is not used again");
+
+        cache.set("second".into(), 1_000 + 3_600);
+        cache.invalidate("first");
+        assert_eq!(
+            cache.get(1_000).as_ref().map(|token| token.as_str()),
+            Some("second")
+        );
     }
 }

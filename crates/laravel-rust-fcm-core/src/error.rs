@@ -72,7 +72,30 @@ pub enum Error {
     /// channel.
     #[error("the reply from {0} is not one FCM gives: {1}")]
     InvalidResponse(&'static str, &'static str),
-    /// An endpoint the client is not allowed to post a bearer token to.
-    #[error("`{0}` is not an address the client can post a secret to")]
-    InvalidEndpoint(String),
+    /// An endpoint the client is not allowed to post a bearer token to. The message says what is wrong
+    /// with the address and never repeats it: one that was refused may hold a password or a query.
+    #[error("the endpoint is not an address the client can post a secret to: {0}")]
+    InvalidEndpoint(&'static str),
+}
+
+impl Error {
+    /// The same error with every occurrence of each secret replaced by `[not shown]`. A message about
+    /// the token endpoint is made with it: the endpoint may quote the assertion back.
+    #[must_use]
+    pub fn without(mut self, secrets: &[&str]) -> Self {
+        if let Self::TokenRequest {
+            error, description, ..
+        } = &mut self
+        {
+            for text in [error, description] {
+                for secret in secrets.iter().filter(|secret| !secret.is_empty()) {
+                    if text.contains(secret) {
+                        *text = text.replace(secret, "[not shown]");
+                    }
+                }
+            }
+        }
+
+        self
+    }
 }

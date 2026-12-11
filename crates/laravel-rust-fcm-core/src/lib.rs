@@ -47,7 +47,7 @@ mod transport;
 
 pub use client::{
     Client, Endpoints, is_loopback_endpoint, payload, read_reply, read_token_reply, target_of, to_token,
-    validate,
+    to_topic, validate,
 };
 pub use credentials::ServiceAccount;
 pub use error::Error;
@@ -95,6 +95,10 @@ pub const ISSUED_AT_SKEW: Duration = Duration::from_secs(60);
 /// PHP's `Google\Auth\FetchAuthTokenCache` asks again ten seconds before the token expires. The port keeps a
 /// minute, for the clocks of two machines that do not quite agree.
 pub const REFRESH_MARGIN: Duration = Duration::from_secs(60);
+
+/// However long the token endpoint says an access token lives, the client keeps it for no longer than
+/// this. A token is worth an hour; one that was not good would else be held until FCM refused it.
+pub const MAX_TOKEN_LIFETIME: Duration = Duration::from_secs(24 * 60 * 60);
 
 /// The longest reply the client reads, in bytes. FCM's replies are a few hundred bytes.
 pub const MAX_RESPONSE_BYTES: usize = 64 * 1024;

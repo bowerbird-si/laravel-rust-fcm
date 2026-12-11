@@ -93,7 +93,8 @@ pub enum SendErrorKind {
     AuthenticationError,
     /// The token belongs to another Firebase project: FCM answered `403` and said so. PHP: `SenderIdMismatch`.
     SenderIdMismatch,
-    /// FCM answered `404`: the token is not known to the project. PHP: `NotFound`.
+    /// FCM answered `404`. It is a token FCM does not know when the reply says `UNREGISTERED`, and can
+    /// be a gateway's answer too. PHP: `NotFound`.
     NotFound,
     /// FCM answered `429`. PHP: `QuotaExceeded`.
     QuotaExceeded,
@@ -175,14 +176,36 @@ impl SendError {
         self.kind == SendErrorKind::InvalidMessage
     }
 
-    /// Whether the token is not one to send to again: it is not known to the project, or it belongs to
-    /// another. PHP: `SendReport::messageWasSentToUnknownToken()`.
+    /// Whether the token is not one to send to again, by PHP's rule: FCM answered `404`, or `403` for a
+    /// sender mismatch. PHP: `SendReport::messageWasSentToUnknownToken()`.
+    ///
+    /// Any `404` counts, and a gateway or a wrong project answers `404` for every token at once. A
+    /// listener that drops tokens goes by [`is_unusable_token`](Self::is_unusable_token).
     #[must_use]
     pub fn is_unknown_token(&self) -> bool {
         matches!(
             self.kind,
             SendErrorKind::NotFound | SendErrorKind::SenderIdMismatch
         )
+    }
+
+    /// Whether FCM spoke about the token itself, so that it is one to drop: it is not registered any
+    /// more (`404`, with the reason `UNREGISTERED`), or it belongs to another project.
+    #[must_use]
+    pub fn is_unusable_token(&self) -> bool {
+        self.kind == SendErrorKind::SenderIdMismatch
+            || (self.kind == SendErrorKind::NotFound && has_reason(&self.errors, "UNREGISTERED"))
+    }
+
+    /// The same failure with every occurrence of each secret replaced by `[not shown]`: the message and
+    /// the reply quote FCM, and FCM may have quoted the token back.
+    pub(crate) fn without(&mut self, secrets: &[&str]) {
+        for secret in secrets.iter().filter(|secret| !secret.is_empty()) {
+            if self.message.contains(secret) {
+                self.message = self.message.replace(secret, "[not shown]");
+            }
+            redact(&mut self.errors, secret);
+        }
     }
 
     /// The same failure with FCM's reply as [`errors`](Self::errors) gives it.
@@ -197,6 +220,32 @@ impl SendError {
     pub fn with_retry_after(mut self, retry_after: Option<Duration>) -> Self {
         self.retry_after = retry_after;
         self
+    }
+}
+
+/// Whether FCM's reply names this reason among the details of its error, as it names `SENDER_ID_MISMATCH`
+/// and `UNREGISTERED`.
+fn has_reason(errors: &Value, reason: &str) -> bool {
+    errors.pointer("/error/details").is_some_and(|details| {
+        details.as_array().is_some_and(|details| {
+            details
+                .iter()
+                .any(|detail| detail.get("errorCode").and_then(Value::as_str) == Some(reason))
+        })
+    })
+}
+
+/// Replaces the secret in every string of a value.
+fn redact(value: &mut Value, secret: &str) {
+    match value {
+        Value::String(text) => {
+            if text.contains(secret) {
+                *text = text.replace(secret, "[not shown]");
+            }
+        }
+        Value::Array(items) => items.iter_mut().for_each(|item| redact(item, secret)),
+        Value::Object(fields) => fields.values_mut().for_each(|field| redact(field, secret)),
+        _ => {}
     }
 }
 
@@ -307,10 +356,19 @@ impl SendReport {
         self.error.as_ref().is_some_and(SendError::is_invalid_message)
     }
 
-    /// Whether the token is not one to send to again. PHP: `SendReport::messageWasSentToUnknownToken()`.
+    /// Whether the token is not one to send to again, by PHP's rule. PHP:
+    /// `SendReport::messageWasSentToUnknownToken()`. A listener that drops tokens goes by
+    /// [`was_sent_to_unusable_token`](Self::was_sent_to_unusable_token).
     #[must_use]
     pub fn was_sent_to_unknown_token(&self) -> bool {
         self.error.as_ref().is_some_and(SendError::is_unknown_token)
+    }
+
+    /// Whether FCM spoke about the token itself, so that it is one to drop: it is not registered any
+    /// more, or it belongs to another project.
+    #[must_use]
+    pub fn was_sent_to_unusable_token(&self) -> bool {
+        self.error.as_ref().is_some_and(SendError::is_unusable_token)
     }
 }
 
@@ -365,11 +423,19 @@ impl MulticastSendReport {
             .collect()
     }
 
-    /// The tokens that are not known to the project or belong to another one. PHP:
-    /// `MulticastSendReport::unknownTokens()`.
+    /// The tokens FCM answered `404` for, or `403` for a sender mismatch. PHP:
+    /// `MulticastSendReport::unknownTokens()`, whose rule takes any `404`. What is safe to drop is
+    /// [`unusable_tokens`](Self::unusable_tokens).
     #[must_use]
     pub fn unknown_tokens(&self) -> Vec<&str> {
         self.tokens_of(SendReport::was_sent_to_unknown_token)
+    }
+
+    /// The tokens FCM spoke about itself: the ones no longer registered, and the ones that belong to
+    /// another project.
+    #[must_use]
+    pub fn unusable_tokens(&self) -> Vec<&str> {
+        self.tokens_of(SendReport::was_sent_to_unusable_token)
     }
 
     /// The tokens FCM called invalid. PHP: `MulticastSendReport::invalidTokens()`.
@@ -429,11 +495,20 @@ mod tests {
 
     #[test]
     fn a_report_sorts_its_tokens() {
+        let unregistered = json!({
+            "error": {
+                "code": 404,
+                "message": "Requested entity was not found.",
+                "status": "NOT_FOUND",
+                "details": [{ "errorCode": "UNREGISTERED" }],
+            }
+        });
         let report = MulticastSendReport::from_items(vec![
             SendReport::success("kept", json!({"name": "projects/p/messages/1"})),
             SendReport::failure(
                 "gone",
-                SendError::new(SendErrorKind::NotFound, "Requested entity was not found."),
+                SendError::new(SendErrorKind::NotFound, "Requested entity was not found.")
+                    .with_errors(unregistered),
             ),
             SendReport::failure(
                 "other",
@@ -446,18 +521,51 @@ mod tests {
                     "The registration token is not a valid token.",
                 ),
             ),
+            // A `404` that does not speak of the token: a gateway's, or a wrong project's.
+            SendReport::failure(
+                "lost",
+                SendError::new(SendErrorKind::NotFound, "Requested entity was not found."),
+            ),
         ]);
 
-        assert_eq!(report.count(), 4);
+        assert_eq!(report.count(), 5);
         assert!(report.has_failures());
         assert_eq!(report.successes().count(), 1);
-        assert_eq!(report.failures().count(), 3);
+        assert_eq!(report.failures().count(), 4);
         assert_eq!(report.valid_tokens(), ["kept"]);
-        assert_eq!(report.unknown_tokens(), ["gone", "other"]);
+        // PHP's rule: any `404` makes a token unknown.
+        assert_eq!(report.unknown_tokens(), ["gone", "other", "lost"]);
+        // What FCM said of the token itself: `lost` is left out, for its `404` speaks of something else.
+        assert_eq!(report.unusable_tokens(), ["gone", "other"]);
         assert_eq!(report.invalid_tokens(), ["broken"]);
         assert!(report.items()[1].was_sent_to_unknown_token());
+        assert!(report.items()[1].was_sent_to_unusable_token());
+        assert!(report.items()[4].was_sent_to_unknown_token());
+        assert!(!report.items()[4].was_sent_to_unusable_token());
         assert!(report.items()[3].target_was_invalid());
         assert!(report.items()[3].message_was_invalid());
         assert!(!report.items()[3].was_sent_to_unknown_token());
+        assert!(!report.items()[3].was_sent_to_unusable_token());
+    }
+
+    #[test]
+    fn a_failure_does_not_repeat_the_token_it_was_sent_with() {
+        let mut failure = SendError::new(
+            SendErrorKind::MessagingError,
+            "Bearer synthetic-access-token is not allowed",
+        )
+        .with_errors(json!({
+            "echo": "synthetic-access-token",
+            "n": 1,
+            "list": ["synthetic-access-token"],
+        }));
+
+        failure.without(&["synthetic-access-token", ""]);
+
+        assert_eq!(failure.message(), "Bearer [not shown] is not allowed");
+        assert_eq!(
+            failure.errors(),
+            &json!({"echo": "[not shown]", "n": 1, "list": ["[not shown]"]})
+        );
     }
 }

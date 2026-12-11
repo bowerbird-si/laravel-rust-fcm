@@ -8,6 +8,12 @@
                 "to_array": "{\"data\":{\"0\":\"a\",\"1\":\"b\"}}"
             }
         },
+        "errors:send:401": {
+            "because": "PHP keeps the token FCM refused. The port forgets it when FCM answers `401` and asks the token endpoint again, so that a token that expired early or was revoked costs one request and not the rest of the sender's life. The endpoint gave the same token here, so the request itself was not repeated.",
+            "out": {
+                "token_requests": 2
+            }
+        },
         "wire:send:data-integer-keys": {
             "because": "PHP has one type for lists and for maps: keys that are whole numbers make `data` a JSON list, which the SDK then fails on with a `TypeError`. The port keeps such keys as the object keys they are, and sends.",
             "out": {

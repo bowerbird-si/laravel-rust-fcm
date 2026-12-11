@@ -15,10 +15,19 @@ use crate::message::FcmMessage;
 use crate::report::{MessageTarget, MulticastSendReport, SendError, SendErrorKind, SendReport, TargetKind};
 use crate::token::{TokenCache, assertion};
 use crate::transport::{HttpRequest, HttpResponse, Transport, TransportError};
-use crate::{CONCURRENT_REQUESTS, FCM_ENDPOINT, MAX_RESPONSE_BYTES, TOKEN_ENDPOINT, TOKENS_PER_REQUEST};
+use crate::{
+    CONCURRENT_REQUESTS, FCM_ENDPOINT, MAX_RESPONSE_BYTES, MAX_TOKEN_LIFETIME, TOKEN_ENDPOINT,
+    TOKENS_PER_REQUEST,
+};
 
 /// The moment, in seconds since the Unix epoch. A client reads it through a function, so a test can freeze it.
 type Clock = Arc<dyn Fn() -> u64 + Send + Sync>;
+
+/// The status FCM answers when it refuses the access token a request carried.
+const UNAUTHORIZED: u16 = 401;
+
+/// The longest access token the client puts in a header.
+const MAX_TOKEN_LENGTH: usize = 4 * 1024;
 
 /// Where the client sends: FCM's API and the token endpoint.
 ///
@@ -103,22 +112,25 @@ pub fn is_loopback_endpoint(endpoint: &str) -> bool {
 
 /// `https` anywhere, or `http` on a loopback address written as an address.
 fn check(endpoint: &str) -> Result<String, Error> {
-    let invalid = || Error::InvalidEndpoint(endpoint.to_owned());
+    // The address is never in the error: one that is refused may hold a password or a query.
+    let invalid = |what: &'static str| Error::InvalidEndpoint(what);
     let Ok(url) = Url::parse(endpoint) else {
-        return Err(invalid());
+        return Err(invalid("it is not a URL"));
     };
-    let loopback = is_loopback_endpoint(endpoint);
     // No user or password in the address, and nothing after the path: both would be sent along.
-    if url.host_str().is_none()
-        || !url.username().is_empty()
-        || url.password().is_some()
-        || url.query().is_some()
-        || url.fragment().is_some()
-    {
-        return Err(invalid());
+    if url.host_str().is_none() {
+        return Err(invalid("it has no host"));
     }
-    if url.scheme() != "https" && !loopback {
-        return Err(invalid());
+    if !url.username().is_empty() || url.password().is_some() {
+        return Err(invalid("it has a user or a password"));
+    }
+    if url.query().is_some() || url.fragment().is_some() {
+        return Err(invalid("it has a query or a fragment"));
+    }
+    if url.scheme() != "https" && !is_loopback_endpoint(endpoint) {
+        return Err(invalid(
+            "it is neither `https` nor `http` on a loopback address written as one",
+        ));
     }
 
     Ok(url.to_string())
@@ -314,12 +326,14 @@ impl<T: Transport> Client<T> {
             return Ok(token.to_string());
         }
 
+        let (request, assertion) = self.token_request()?;
         let reply = self
             .transport
-            .send(self.token_request()?)
+            .send(request)
             .await
             .map_err(|error| Error::Messaging(SendError::connection(unreachable(&error))))?;
-        let (token, expires_in) = read_token(reply.status, &reply.body)?;
+        // What the endpoint says may quote the assertion back.
+        let (token, expires_in) = read_token(reply.status, &reply.body, &[&assertion])?;
         self.token
             .set(token.clone(), self.now().saturating_add(expires_in));
 
@@ -332,16 +346,27 @@ impl<T: Transport> Client<T> {
         if target.kind() == TargetKind::Unknown {
             return Err(Error::MissingTarget);
         }
-        let now = self.now();
-        let reports = self.deliver(&[(payload, target)], validate_only, now).await?;
 
-        let Some(report) = reports.into_iter().next() else {
-            return Err(Error::InvalidResponse("FCM", "no report was made"));
-        };
-        match report.into_parts() {
-            (_, _, Some(error)) => Err(Error::Messaging(error)),
-            (_, result, None) => Ok(result.unwrap_or_else(|| Value::Object(Map::new()))),
-        }
+        one(self
+            .deliver(&[(payload, target)], validate_only, self.now())
+            .await?)
+    }
+
+    /// Sends the message to this topic, whatever target the message names: [`to_topic`] leaves the
+    /// message's `token` and `condition` out and names the topic, so a custom option of the message
+    /// cannot send it anywhere else. `FcmTopicChannel` of `laravel-rust-fcm` sends this way for a
+    /// notifiable that is routed to a topic. PHP: `FcmTopicChannel::send()`, which sets the topic and
+    /// calls `Messaging::send()`.
+    ///
+    /// # Errors
+    ///
+    /// What [`send`](Self::send) returns.
+    pub async fn send_to_topic(&self, message: &FcmMessage, topic: &str) -> Result<Value, Error> {
+        let payload = to_topic(&payload(message)?, topic);
+
+        one(self
+            .deliver(&[(payload, MessageTarget::topic(topic))], false, self.now())
+            .await?)
     }
 
     /// Posts the requests, [`CONCURRENT_REQUESTS`] at a time, and reads each reply into its report.
@@ -372,13 +397,58 @@ impl<T: Transport> Client<T> {
                     break;
                 }
             };
-            let sent = self.post(batch, &token, validate_only).await?;
+            let mut sent = self.post(batch, &token, validate_only).await?;
+            let next = self
+                .again_after_a_refused_token(batch, &token, validate_only, &mut sent)
+                .await?;
+            // A failure's text quotes what FCM said, and FCM may have quoted a token back.
+            let secrets = [token.as_str(), next.as_deref().unwrap_or(&token)];
             for ((_, target), reply) in batch.iter().zip(sent) {
-                reports.push(settle(target.clone(), reply, now)?);
+                reports.push(settle(target.clone(), reply, &secrets, now)?);
             }
         }
 
         Ok(reports)
+    }
+
+    /// FCM answers [`UNAUTHORIZED`] when it refuses the token a request carried: one that expired early,
+    /// or that was revoked. The token is forgotten, and each request that got the refusal is sent once
+    /// more with the next token: FCM took nothing from the first attempt, so nothing is sent twice. What
+    /// is refused again, and every request when no other token can be had, keeps its refusal.
+    async fn again_after_a_refused_token(
+        &self,
+        batch: &[(Value, MessageTarget)],
+        token: &str,
+        validate_only: bool,
+        sent: &mut [Result<HttpResponse, TransportError>],
+    ) -> Result<Option<String>, Error> {
+        let refused: Vec<usize> = sent
+            .iter()
+            .enumerate()
+            .filter(|(_, reply)| matches!(reply, Ok(reply) if reply.status == UNAUTHORIZED))
+            .map(|(index, _)| index)
+            .collect();
+        if refused.is_empty() {
+            return Ok(None);
+        }
+
+        self.token.invalidate(token);
+        let Ok(next) = self.access_token().await else {
+            return Ok(None);
+        };
+        if next == token {
+            return Ok(None);
+        }
+        let again = refused
+            .iter()
+            .map(|&index| batch[index].clone())
+            .collect::<Vec<_>>();
+        let answers = self.post(&again, &next, validate_only).await?;
+        for (index, answer) in refused.into_iter().zip(answers) {
+            sent[index] = answer;
+        }
+
+        Ok(Some(next))
     }
 
     async fn post(
@@ -415,8 +485,8 @@ impl<T: Transport> Client<T> {
             .bearer(token))
     }
 
-    /// The request `google/auth` makes for a token.
-    fn token_request(&self) -> Result<HttpRequest, Error> {
+    /// The request `google/auth` makes for a token, with the assertion it carries.
+    fn token_request(&self) -> Result<(HttpRequest, String), Error> {
         let assertion = assertion(&self.credentials, self.endpoints.token(), self.now())?;
         let body = format!(
             "grant_type={}&assertion={}",
@@ -424,12 +494,15 @@ impl<T: Transport> Client<T> {
             form_encode(&assertion)
         );
 
-        Ok(HttpRequest::post(
-            self.endpoints.token().to_owned(),
-            "application/x-www-form-urlencoded",
-            body.into_bytes(),
-        )
-        .header("cache-control", "no-store"))
+        Ok((
+            HttpRequest::post(
+                self.endpoints.token().to_owned(),
+                "application/x-www-form-urlencoded",
+                body.into_bytes(),
+            )
+            .header("cache-control", "no-store"),
+            assertion,
+        ))
     }
 }
 
@@ -471,6 +544,21 @@ pub fn to_token(message: &Value, token: &str) -> Result<Value, Error> {
     processors(&mut payload)?;
 
     Ok(payload)
+}
+
+/// The message with this topic as its only target: `token` and `condition` are left out, and a `topic`
+/// the message names gives way to this one where it stands. PHP's `withChangedTarget()`, which it runs
+/// for a device token. The topic channel of `laravel-rust-fcm` runs this after the message was written,
+/// for the topic a notifiable is routed to: nothing among the message's custom options then sends it
+/// anywhere else.
+#[must_use]
+pub fn to_topic(message: &Value, topic: &str) -> Value {
+    let mut fields = message.as_object().cloned().unwrap_or_default();
+    fields.remove("token");
+    fields.remove("condition");
+    fields.insert("topic".into(), Value::String(topic.to_owned()));
+
+    Value::Object(fields)
 }
 
 /// The message as FCM receives it: [`FcmMessage::to_value`], then the two APNs changes of the PHP pipeline.
@@ -523,11 +611,26 @@ pub fn target_of(payload: &Value) -> MessageTarget {
         .unwrap_or_else(|| MessageTarget::new(TargetKind::Unknown, "unknown"))
 }
 
+/// The report of the one request a [`Client::send`] made, as what it returns.
+fn one(reports: Vec<SendReport>) -> Result<Value, Error> {
+    let Some(report) = reports.into_iter().next() else {
+        return Err(Error::InvalidResponse("FCM", "no report was made"));
+    };
+    match report.into_parts() {
+        (_, _, Some(error)) => Err(Error::Messaging(error)),
+        (_, result, None) => Ok(result.unwrap_or_else(|| Value::Object(Map::new()))),
+    }
+}
+
 /// One reply into its report. PHP: the `fulfilled` and `rejected` handlers of `Messaging::sendAll()`, and
 /// `MessagingApiExceptionConverter::convertResponse()`.
+///
+/// `secrets` are the access tokens the requests carried: a failure's text quotes what FCM said, and FCM
+/// may have quoted a token back.
 fn settle(
     target: MessageTarget,
     reply: Result<HttpResponse, TransportError>,
+    secrets: &[&str],
     now: u64,
 ) -> Result<SendReport, Error> {
     let reply = match reply {
@@ -539,17 +642,19 @@ fn settle(
             ));
         }
     };
-    if reply.status >= 400 {
-        return Ok(SendReport::failure(
+    // Only a `2xx` says FCM took the message. A `3xx` is a failure as well: the transport follows no
+    // redirect, so nothing was delivered.
+    if (200..300).contains(&reply.status) {
+        return Ok(SendReport::success(
             target,
-            SendError::from_reply(reply.status, &reply, now),
+            read_reply(reply.status, &reply.body)?,
         ));
     }
 
-    Ok(SendReport::success(
-        target,
-        read_reply(reply.status, &reply.body)?,
-    ))
+    let mut failure = SendError::from_reply(reply.status, &reply, now);
+    failure.without(secrets);
+
+    Ok(SendReport::failure(target, failure))
 }
 
 impl SendError {
@@ -565,18 +670,21 @@ impl SendError {
     }
 }
 
-/// Reads the reply to a send FCM took: a status under `400` and a body that is one JSON object, or
+/// Reads the reply to a send FCM took: a `2xx` status and a body that is one JSON object, or
 /// a list, as PHP takes one for the other. PHP: the `fulfilled` handler of `Messaging::sendAll()`.
 ///
 /// A failure is not read here: [`SendError::from_reply`] reads it.
 ///
 /// # Errors
 ///
-/// [`Error::InvalidResponse`] when the status is a failure's, the reply is longer than
+/// [`Error::InvalidResponse`] when the status is not a `2xx`, the reply is longer than
 /// [`MAX_RESPONSE_BYTES`], or the body is not one JSON object.
 pub fn read_reply(status: u16, body: &[u8]) -> Result<Value, Error> {
-    if status >= 400 {
-        return Err(Error::InvalidResponse("FCM", "the reply is a failure"));
+    if !(200..300).contains(&status) {
+        return Err(Error::InvalidResponse(
+            "FCM",
+            "the reply does not say FCM took the message",
+        ));
     }
     if body.len() > MAX_RESPONSE_BYTES {
         return Err(Error::InvalidResponse("FCM", "the reply is longer than 64 KiB"));
@@ -591,18 +699,31 @@ pub fn read_reply(status: u16, body: &[u8]) -> Result<Value, Error> {
 /// The failure FCM reported, by the status it answered with. PHP:
 /// `MessagingApiExceptionConverter::convertResponse()`.
 fn fcm_error(status: u16, reply: &HttpResponse, now: u64) -> SendError {
-    let json = serde_json::from_slice::<Value>(&reply.body).ok();
+    // A reply past the cap was not read to its end, so its text says nothing and is not quoted.
+    let oversize = reply.body.len() > MAX_RESPONSE_BYTES;
+    let json = if oversize {
+        None
+    } else {
+        serde_json::from_slice::<Value>(&reply.body).ok()
+    };
+    let whole = || {
+        if oversize {
+            String::from("the reply is longer than 64 KiB")
+        } else {
+            String::from_utf8_lossy(&reply.body).into_owned()
+        }
+    };
     // The reason: `error.message` when it is a string, else `error` when it is one, else the whole body.
     let message = match json.as_ref().and_then(Value::as_object) {
         Some(object) => match object.get("error") {
             Some(Value::String(error)) => error.clone(),
             Some(Value::Object(error)) => match error.get("message") {
                 Some(Value::String(message)) => message.clone(),
-                _ => String::from_utf8_lossy(&reply.body).into_owned(),
+                _ => whole(),
             },
-            _ => String::from_utf8_lossy(&reply.body).into_owned(),
+            _ => whole(),
         },
-        None => String::from_utf8_lossy(&reply.body).into_owned(),
+        None => whole(),
     };
     let errors = json.unwrap_or_else(|| Value::Array(Vec::new()));
     let retry_after = || retry_after(reply.header("retry-after"), now);
@@ -730,21 +851,34 @@ fn days_from_civil(year: i64, month: u32, day: u32) -> i64 {
 /// [`Error::TokenRequest`] when the endpoint refused, and [`Error::InvalidResponse`] when its reply
 /// could not be read.
 pub fn read_token_reply(status: u16, body: &[u8]) -> Result<(String, u64), Error> {
-    read_token(status, body)
+    read_token(status, body, &[])
 }
 
-/// The token endpoint's reply: the access token, and how many seconds it lives.
-fn read_token(status: u16, body: &[u8]) -> Result<(String, u64), Error> {
-    let json = serde_json::from_slice::<Value>(body).ok();
+/// The token endpoint's reply: the access token, and how many seconds it lives. `secrets` are left out
+/// of what the endpoint is quoted as saying.
+fn read_token(status: u16, body: &[u8], secrets: &[&str]) -> Result<(String, u64), Error> {
     let invalid = |what: &'static str| Error::InvalidResponse("the token endpoint", what);
+    if body.len() > MAX_RESPONSE_BYTES {
+        return Err(invalid("the reply is longer than 64 KiB"));
+    }
+    let json = serde_json::from_slice::<Value>(body).ok();
+    // The endpoint's words, with every secret left out and no more than a line kept: a reply can say
+    // anything.
+    let quote = |text: &str| {
+        let mut text = text.to_owned();
+        for secret in secrets.iter().filter(|secret| !secret.is_empty()) {
+            if text.contains(secret) {
+                text = text.replace(secret, "[not shown]");
+            }
+        }
+        text.chars().take(300).collect::<String>()
+    };
     if status != 200 {
         let (error, description) = match json.as_ref().and_then(Value::as_object) {
             Some(object) => (
-                text_of(object, "error").unwrap_or("an error").to_owned(),
-                text_of(object, "error_description").map_or_else(String::new, |description| {
-                    // The endpoint's words, and no more than a line of them.
-                    format!(" ({})", description.chars().take(300).collect::<String>())
-                }),
+                text_of(object, "error").map_or_else(|| "an error".to_owned(), quote),
+                text_of(object, "error_description")
+                    .map_or_else(String::new, |description| format!(" ({})", quote(description))),
             ),
             None => (format!("HTTP {status}"), String::new()),
         };
@@ -758,14 +892,32 @@ fn read_token(status: u16, body: &[u8]) -> Result<(String, u64), Error> {
     let Some(object) = json.as_ref().and_then(Value::as_object) else {
         return Err(invalid("the reply is not a JSON object"));
     };
-    let Some(access_token) = text_of(object, "access_token").filter(|token| !token.is_empty()) else {
-        return Err(invalid("the reply has no access token"));
+    let Some(access_token) = text_of(object, "access_token").filter(|token| is_bearer_token(token)) else {
+        return Err(invalid("the reply has no access token a request can carry"));
     };
     let Some(expires_in) = object.get("expires_in").and_then(Value::as_u64) else {
         return Err(invalid("the reply has no expiry"));
     };
 
-    Ok((access_token.to_owned(), expires_in))
+    // However long the endpoint says the token lives, it is kept for at most [`MAX_TOKEN_LIFETIME`]. A
+    // token is worth an hour, and one that was not good would else be held until FCM refused it.
+    Ok((
+        access_token.to_owned(),
+        expires_in.min(MAX_TOKEN_LIFETIME.as_secs()),
+    ))
+}
+
+/// Whether a token can be the value of an `Authorization: Bearer` header, as RFC 6750 writes it: ASCII
+/// letters, digits and `-._~+/`, then any number of `=`, and no longer than [`MAX_TOKEN_LENGTH`]. Any
+/// other character is not a bearer token, and a control character would break the request that carried it.
+fn is_bearer_token(token: &str) -> bool {
+    let body = token.trim_end_matches('=');
+
+    !body.is_empty()
+        && token.len() <= MAX_TOKEN_LENGTH
+        && body.bytes().all(|byte| {
+            byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'.' | b'_' | b'~' | b'+' | b'/')
+        })
 }
 
 fn text_of<'a>(object: &'a Map<String, Value>, name: &str) -> Option<&'a str> {
@@ -893,10 +1045,15 @@ mod tests {
             super::read_reply(200, br#"{"name":"projects/p/messages/1"}"#).expect("a reply"),
             json!({"name": "projects/p/messages/1"})
         );
-        assert_eq!(
-            super::read_reply(500, br#"{"name":"projects/p/messages/1"}"#),
-            Err(Error::InvalidResponse("FCM", "the reply is a failure"))
-        );
+        for status in [302, 500] {
+            assert_eq!(
+                super::read_reply(status, br#"{"name":"projects/p/messages/1"}"#),
+                Err(Error::InvalidResponse(
+                    "FCM",
+                    "the reply does not say FCM took the message"
+                ))
+            );
+        }
         assert_eq!(
             super::read_reply(200, b"not json"),
             Err(Error::InvalidResponse("FCM", "the reply is not a JSON object"))

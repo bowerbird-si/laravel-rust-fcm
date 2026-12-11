@@ -1,7 +1,11 @@
 //! Carrying a request to FCM and its reply back.
 
 /// One request of the client: a `POST` with its headers and its body.
-#[derive(Debug, Clone, PartialEq, Eq)]
+///
+/// The headers carry the access token, and the body of a token request the signed assertion, so
+/// [`Debug`](std::fmt::Debug) shows neither: the URL, the names of the headers and the length of the
+/// body.
+#[derive(Clone, PartialEq, Eq)]
 pub struct HttpRequest {
     /// The URL the request is posted to.
     pub url: String,
@@ -10,6 +14,19 @@ pub struct HttpRequest {
     pub headers: Vec<(String, String)>,
     /// The body, encoded.
     pub body: Vec<u8>,
+}
+
+impl std::fmt::Debug for HttpRequest {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("HttpRequest")
+            .field("url", &self.url)
+            .field(
+                "headers",
+                &self.headers.iter().map(|(name, _)| name).collect::<Vec<_>>(),
+            )
+            .field("body", &format_args!("{} bytes", self.body.len()))
+            .finish()
+    }
 }
 
 impl HttpRequest {
@@ -32,7 +49,10 @@ impl HttpRequest {
 }
 
 /// One reply, read to its end.
-#[derive(Debug, Clone, PartialEq, Eq)]
+///
+/// [`Debug`](std::fmt::Debug) shows the status, the names of the headers and the length of the body:
+/// the reply of the token endpoint holds the access token.
+#[derive(Clone, PartialEq, Eq)]
 pub struct HttpResponse {
     /// The status code.
     pub status: u16,
@@ -40,6 +60,19 @@ pub struct HttpResponse {
     pub headers: Vec<(String, String)>,
     /// The body.
     pub body: Vec<u8>,
+}
+
+impl std::fmt::Debug for HttpResponse {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("HttpResponse")
+            .field("status", &self.status)
+            .field(
+                "headers",
+                &self.headers.iter().map(|(name, _)| name).collect::<Vec<_>>(),
+            )
+            .field("body", &format_args!("{} bytes", self.body.len()))
+            .finish()
+    }
 }
 
 impl HttpResponse {
@@ -108,7 +141,7 @@ pub trait Transport: Send + Sync + 'static {
 
 #[cfg(test)]
 mod tests {
-    use super::HttpResponse;
+    use super::{HttpRequest, HttpResponse};
 
     #[test]
     fn a_header_is_found_whatever_its_case() {
@@ -116,5 +149,30 @@ mod tests {
         assert_eq!(reply.header("retry-after"), Some("30"));
         assert_eq!(reply.header("Retry-After"), Some("30"));
         assert_eq!(reply.header("content-type"), None);
+    }
+
+    #[test]
+    fn debug_shows_no_header_value_and_no_body() {
+        let request = HttpRequest::post(
+            "https://fcm.example/v1/".to_owned(),
+            "application/json",
+            b"{}".to_vec(),
+        )
+        .bearer("synthetic-access-token");
+        let shown = format!("{request:?}");
+        assert!(
+            shown.starts_with("HttpRequest { url: \"https://fcm.example/v1/\""),
+            "{shown}"
+        );
+        assert!(shown.contains(r#""authorization""#), "{shown}");
+        assert!(shown.contains("2 bytes"), "{shown}");
+        assert!(!shown.contains("synthetic-access-token"), "{shown}");
+
+        let reply = HttpResponse::new(200, r#"{"access_token":"synthetic-access-token"}"#)
+            .with_header("content-type", "application/json");
+        let shown = format!("{reply:?}");
+        assert!(shown.contains("status: 200"), "{shown}");
+        assert!(shown.contains(r#""content-type""#), "{shown}");
+        assert!(!shown.contains("synthetic-access-token"), "{shown}");
     }
 }

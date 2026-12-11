@@ -5,15 +5,16 @@
 
 mod support;
 
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use laravel_rust_fcm_core::{
-    CONCURRENT_REQUESTS, Client, Error, FcmMessage, Notification, SendErrorKind, TOKENS_PER_REQUEST,
-    TargetKind,
+    CONCURRENT_REQUESTS, Client, Error, FcmMessage, HttpRequest, HttpResponse, MAX_RESPONSE_BYTES,
+    MAX_TOKEN_LIFETIME, Notification, SendError, SendErrorKind, TOKENS_PER_REQUEST, TargetKind, Transport,
+    TransportError, read_reply, read_token_reply, to_topic,
 };
-use support::{Carrier, Reply, Script, TOKEN_URL, service_account};
+use support::{Carrier, Reply, Script, TOKEN_URL, frozen_time, service_account};
 
 /// A message FCM takes.
 fn alert() -> FcmMessage {
@@ -311,17 +312,27 @@ async fn send_all_sends_each_message_to_its_own_target() {
 
 #[test]
 fn an_endpoint_a_secret_may_not_be_posted_to_is_refused() {
-    for endpoint in [
-        "http://fcm.googleapis.com/v1/",
-        "http://localhost:8080/v1",
-        "https://user:pw@example.com/v1",
-        "https://example.com/v1?x=1",
-        "not a url",
+    let neither = "it is neither `https` nor `http` on a loopback address written as one";
+    for (endpoint, what) in [
+        ("http://fcm.googleapis.com/v1/", neither),
+        ("http://localhost:8080/v1", neither),
+        (
+            "https://user:SYNTHETIC-PASSWORD@example.com/v1",
+            "it has a user or a password",
+        ),
+        (
+            "https://example.com/v1?SYNTHETIC-QUERY=1",
+            "it has a query or a fragment",
+        ),
+        ("SYNTHETIC-NOT-A-URL", "it is not a URL"),
     ] {
         let error = Client::new(Carrier(Arc::new(Script::default())), service_account())
             .with_fcm_endpoint(endpoint)
             .expect_err("a refused endpoint");
-        assert_eq!(error, Error::InvalidEndpoint(endpoint.to_owned()), "{endpoint}");
+        assert_eq!(error, Error::InvalidEndpoint(what), "{endpoint}");
+        // The address is never in the error: one that is refused may hold a password or a query.
+        assert!(!error.to_string().contains("SYNTHETIC"), "{error}");
+        assert!(!format!("{error:?}").contains("SYNTHETIC"), "{error:?}");
         assert!(
             Client::new(Carrier(Arc::new(Script::default())), service_account())
                 .with_token_endpoint(endpoint)
@@ -334,4 +345,298 @@ fn an_endpoint_a_secret_may_not_be_posted_to_is_refused() {
         .expect("loopback");
     assert_eq!(endpoints.fcm(), "http://127.0.0.1:8080/v1/");
     assert_eq!(endpoints.token(), "https://oauth2.googleapis.com/token");
+}
+
+#[test]
+fn a_token_is_taken_only_when_a_request_can_carry_it() {
+    let token = |body: &str| read_token_reply(200, body.as_bytes());
+    let refused = Error::InvalidResponse(
+        "the token endpoint",
+        "the reply has no access token a request can carry",
+    );
+    assert_eq!(
+        token(r#"{"access_token":"ya29.a_0-9.+/=","expires_in":3600}"#),
+        Ok(("ya29.a_0-9.+/=".to_owned(), 3_600))
+    );
+
+    // A control character would break the header that carries the token.
+    for body in [
+        r#"{"access_token":"ya29.synthetic\r\nx-injected: 1","expires_in":3600}"#,
+        r#"{"access_token":"has a space","expires_in":3600}"#,
+        r#"{"access_token":"","expires_in":3600}"#,
+        r#"{"access_token":"=","expires_in":3600}"#,
+        "{\"access_token\":\"é\",\"expires_in\":3600}",
+    ] {
+        assert_eq!(token(body), Err(refused.clone()), "{body}");
+    }
+    let long = format!(
+        r#"{{"access_token":"{}","expires_in":3600}}"#,
+        "a".repeat(4 * 1024 + 1)
+    );
+    assert_eq!(token(&long), Err(refused));
+
+    // However long the endpoint says the token lives, it is kept for at most a day.
+    assert_eq!(
+        token(r#"{"access_token":"ya29.synthetic","expires_in":18446744073709551615}"#),
+        Ok(("ya29.synthetic".to_owned(), MAX_TOKEN_LIFETIME.as_secs()))
+    );
+
+    // A reply past the cap is not read.
+    let oversize = format!(
+        r#"{{"access_token":"{}","expires_in":3600}}"#,
+        "a".repeat(MAX_RESPONSE_BYTES)
+    );
+    assert_eq!(
+        token(&oversize),
+        Err(Error::InvalidResponse(
+            "the token endpoint",
+            "the reply is longer than 64 KiB"
+        ))
+    );
+}
+
+#[test]
+fn a_redirect_is_not_a_success_and_a_reply_past_the_cap_is_not_quoted() {
+    let refused = "the reply does not say FCM took the message";
+    assert_eq!(
+        read_reply(302, br#"{"name":"projects/p/messages/1"}"#),
+        Err(Error::InvalidResponse("FCM", refused))
+    );
+    assert_eq!(read_reply(200, b"{}"), Ok(serde_json::json!({})));
+
+    let redirect = SendError::from_reply(302, &HttpResponse::new(302, r#"{"error":"moved"}"#), 0);
+    assert_eq!(redirect.kind(), SendErrorKind::MessagingError);
+    assert_eq!(redirect.message(), "moved");
+
+    let oversize = SendError::from_reply(
+        500,
+        &HttpResponse::new(500, vec![b' '; MAX_RESPONSE_BYTES + 1]),
+        0,
+    );
+    assert_eq!(oversize.message(), "the reply is longer than 64 KiB");
+    assert_eq!(oversize.errors(), &serde_json::Value::Array(Vec::new()));
+}
+
+#[tokio::test]
+async fn a_token_fcm_refuses_is_forgotten_and_the_request_goes_once_more_with_the_next() {
+    let seen = Arc::new(Seen::default());
+    let client = Client::new(Rotating(Arc::clone(&seen)), service_account()).with_clock(frozen_time);
+
+    client.send(&alert()).await.expect("sent with the second token");
+
+    let requests = seen.fcm.lock().expect("the record is not poisoned").clone();
+    assert_eq!(
+        requests,
+        [
+            ("Bearer synthetic-token-0".to_owned(), 401),
+            ("Bearer synthetic-token-1".to_owned(), 200),
+        ],
+        "the request that got the refusal went once more, with the next token"
+    );
+    assert_eq!(seen.tokens.load(Ordering::SeqCst), 2);
+
+    // The next send uses the token that was good.
+    client.send(&alert()).await.expect("sent");
+    let requests = seen.fcm.lock().expect("the record is not poisoned").clone();
+    assert_eq!(
+        requests.last(),
+        Some(&("Bearer synthetic-token-1".to_owned(), 200))
+    );
+    assert_eq!(seen.tokens.load(Ordering::SeqCst), 2);
+}
+
+#[tokio::test]
+async fn a_token_fcm_keeps_refusing_is_reported_and_the_next_send_asks_again() {
+    let refused = || {
+        Reply::Response(HttpResponse::new(
+            401,
+            r#"{"error":{"code":401,"message":"Request had invalid authentication credentials.","status":"UNAUTHENTICATED"}}"#,
+        ))
+    };
+    let script = Script::new(vec![refused()]);
+    let client = frozen_client(&script, Arc::new(Mutex::new(1_000_000)));
+
+    let error = client.send(&alert()).await.expect_err("refused");
+    let Error::Messaging(error) = error else {
+        panic!("the failure is the report's")
+    };
+    assert_eq!(error.kind(), SendErrorKind::AuthenticationError);
+    // The endpoint gave the same token again, so the request was not repeated.
+    assert_eq!(script.fcm_requests().len(), 1);
+    assert_eq!(script.token_requests(), 2, "the refused token was forgotten");
+
+    client.send(&alert()).await.expect_err("refused again");
+    assert_eq!(script.token_requests(), 3, "nothing of it is kept");
+}
+
+#[tokio::test]
+async fn a_failure_does_not_repeat_the_token_the_request_carried() {
+    let script = Script::new(vec![Reply::Response(HttpResponse::new(
+        400,
+        r#"{"error":{"code":400,"message":"The token Bearer synthetic-access-token is not allowed","status":"INVALID_ARGUMENT","details":[{"token":"synthetic-access-token"}]}}"#,
+    ))]);
+    let client = frozen_client(&script, Arc::new(Mutex::new(1_000_000)));
+
+    let report = client.send_multicast(&alert(), ["a"]).await.expect("a report");
+
+    let error = report.items()[0].error().expect("a failure");
+    assert_eq!(error.message(), "The token Bearer [not shown] is not allowed");
+    let errors = serde_json::to_string(error.errors()).expect("JSON");
+    assert!(!errors.contains("synthetic-access-token"), "{errors}");
+}
+
+#[tokio::test]
+async fn what_the_token_endpoint_quotes_of_the_assertion_is_not_repeated() {
+    let first = Arc::new(Script::default());
+    let client = frozen_client(&first, Arc::new(Mutex::new(1_000_000)));
+    client.access_token().await.expect("a token");
+    let body = String::from_utf8_lossy(&first.requests.lock().expect("the record is not poisoned")[0].body)
+        .into_owned();
+    let assertion = body.split("assertion=").nth(1).expect("the assertion").to_owned();
+
+    let second = Arc::new(Script::default());
+    *second.token.lock().expect("the record is not poisoned") = Some(Reply::Response(HttpResponse::new(
+        400,
+        format!(r#"{{"error":"invalid_grant","error_description":"Invalid JWT: {assertion}"}}"#),
+    )));
+    let client = frozen_client(&second, Arc::new(Mutex::new(1_000_000)));
+
+    let error = client.access_token().await.expect_err("refused");
+    assert_eq!(
+        error,
+        Error::TokenRequest {
+            status: 400,
+            error: "invalid_grant".to_owned(),
+            description: " (Invalid JWT: [not shown])".to_owned(),
+        }
+    );
+}
+
+#[tokio::test]
+async fn a_clock_at_the_end_of_time_does_not_panic() {
+    let script = Arc::new(Script::default());
+    let endpoints = laravel_rust_fcm_core::Endpoints::new()
+        .with_token(TOKEN_URL)
+        .expect("a test endpoint");
+    let client = Client::with_endpoints(Carrier(Arc::clone(&script)), service_account(), endpoints)
+        .with_clock(|| u64::MAX);
+
+    let token = || async { client.access_token().await };
+    assert_eq!(
+        token().await.as_ref().map(String::as_str),
+        Ok("synthetic-access-token")
+    );
+    // Nothing is left of the hour, so it is asked for again.
+    assert_eq!(
+        token().await.as_ref().map(String::as_str),
+        Ok("synthetic-access-token")
+    );
+    assert_eq!(script.token_requests(), 2);
+}
+
+#[tokio::test]
+async fn a_topic_send_goes_to_that_topic_whatever_the_message_names() {
+    assert_eq!(
+        to_topic(&serde_json::Value::Null, "news"),
+        serde_json::json!({ "topic": "news" })
+    );
+
+    let script = Script::new(vec![support::taken()]);
+    let client = frozen_client(&script, Arc::new(Mutex::new(1_000_000)));
+    // A message whose custom options name two other targets.
+    let message = FcmMessage::new()
+        .notification(Notification::new().title("title"))
+        .custom(serde_json::json!({ "token": "another-device", "condition": "'a' in topics" }));
+
+    client.send_to_topic(&message, "news").await.expect("sent");
+    client
+        .send_to_topic(
+            &FcmMessage::new()
+                .topic("first")
+                .notification(Notification::new().title("t")),
+            "news",
+        )
+        .await
+        .expect("sent");
+
+    let sent: Vec<serde_json::Value> = script
+        .fcm_requests()
+        .iter()
+        .map(|request| serde_json::from_slice(&request.body).expect("JSON"))
+        .collect();
+    assert_eq!(sent.len(), 2);
+    let first = sent[0]["message"].as_object().expect("an object");
+    assert_eq!(
+        first.keys().collect::<Vec<_>>(),
+        ["apns", "notification", "topic"],
+        "no `token` and no `condition` survives, and the topic is the route's"
+    );
+    assert_eq!(first["topic"], "news");
+    assert_eq!(first["notification"]["title"], "title");
+    // A topic the message names gives way where it stands.
+    let second = sent[1]["message"].as_object().expect("an object");
+    assert_eq!(
+        second.keys().collect::<Vec<_>>(),
+        ["topic", "notification", "apns"]
+    );
+    assert_eq!(second["topic"], "news");
+
+    // A refusal comes back as the failure of the topic.
+    let script = Script::new(vec![Reply::Response(HttpResponse::new(
+        403,
+        r#"{"error":{"code":403,"message":"SenderId mismatch","status":"PERMISSION_DENIED"}}"#,
+    ))]);
+    let client = frozen_client(&script, Arc::new(Mutex::new(1_000_000)));
+    let error = client.send_to_topic(&message, "news").await.expect_err("refused");
+    let Error::Messaging(error) = error else {
+        panic!("the failure is the report's")
+    };
+    assert_eq!(error.kind(), SendErrorKind::SenderIdMismatch);
+}
+
+/// What the transport below saw.
+#[derive(Debug, Default)]
+struct Seen {
+    tokens: AtomicUsize,
+    fcm: Mutex<Vec<(String, u16)>>,
+}
+
+/// A transport that gives a different token every time it is asked, and answers FCM with `401` while a
+/// request carries the first one.
+#[derive(Debug, Clone, Default)]
+struct Rotating(Arc<Seen>);
+
+impl Transport for Rotating {
+    async fn send(&self, request: HttpRequest) -> Result<HttpResponse, TransportError> {
+        if request.url == TOKEN_URL {
+            let number = self.0.tokens.fetch_add(1, Ordering::SeqCst);
+            return Ok(HttpResponse::new(
+                200,
+                format!(r#"{{"access_token":"synthetic-token-{number}","expires_in":3600}}"#),
+            ));
+        }
+        let bearer = request
+            .headers
+            .iter()
+            .find(|(name, _)| name == "authorization")
+            .map_or(String::new(), |(_, value)| value.clone());
+        let status = if bearer.ends_with("synthetic-token-0") {
+            401
+        } else {
+            200
+        };
+        self.0
+            .fcm
+            .lock()
+            .expect("the record is not poisoned")
+            .push((bearer, status));
+        let body = match status {
+            401 => {
+                r#"{"error":{"code":401,"message":"Request had invalid authentication credentials.","status":"UNAUTHENTICATED"}}"#
+            }
+            _ => r#"{"name":"projects/conformance-synthetic-project/messages/1234567890"}"#,
+        };
+
+        Ok(HttpResponse::new(status, body))
+    }
 }
