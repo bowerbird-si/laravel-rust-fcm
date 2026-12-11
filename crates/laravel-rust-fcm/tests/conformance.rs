@@ -355,7 +355,7 @@ async fn the_topic_channel_matches_php() {
             .scope(async || {
                 let events = event_fake();
                 let message = message_of(input);
-                let route = topic_route(&input["notifiable"], &input["route"], &message);
+                let route = topic_route(&input["notifiable"], &input["route"]);
                 let outcome = match route {
                     None => Ok(()),
                     Some(route) => <FcmTopicChannel as Channel>::send(route, message).await,
@@ -377,21 +377,16 @@ fn client_of(input: &Value) -> &'static str {
     }
 }
 
-/// The route of a topic case: an anonymous notifiable's `fcm-topic` route, or the message's own topic.
-/// `None` where PHP returns `null` before it sends anything.
-fn topic_route(
-    notifiable: &Value,
-    route: &Value,
-    message: &laravel_rust_fcm::FcmMessage,
-) -> Option<TopicRoute> {
+/// The route of a topic case: an anonymous notifiable's `fcm-topic` route, or, for a model, the
+/// message's own topic. `None` only where the framework would not call the channel at all: an anonymous
+/// notifiable without a route for it.
+fn topic_route(notifiable: &Value, route: &Value) -> Option<TopicRoute> {
     match notifiable.as_str().unwrap_or_default() {
-        "anonymous" => match route {
-            Value::String(topic) => Some(TopicRoute::Named(topic.clone())),
-            _ => None,
-        },
-        // A model with a route method for the topic channel: PHP reads it on an anonymous notifiable only.
-        "topic-routed" => None,
-        _ => message.topic_name().is_some().then_some(TopicRoute::FromMessage),
+        "anonymous" => route.as_str().map(|topic| TopicRoute::Named(topic.to_owned())),
+        // A model's message names the topic, or it does not. In the latter case the channel sends
+        // nothing and reports no failure, as PHP's returns `null`; it is the channel that decides, so
+        // the case is not taken from it here.
+        _ => Some(TopicRoute::FromMessage),
     }
 }
 

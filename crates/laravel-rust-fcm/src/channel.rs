@@ -172,12 +172,21 @@ impl NotificationFailed {
         (self.target.kind() == TargetKind::Topic).then(|| self.target.value())
     }
 
-    /// Whether the token is not one to send to again: FCM does not know it, or it belongs to another
-    /// project. A listener that keeps a list of device tokens drops these. PHP:
-    /// `$report->messageWasSentToUnknownToken()`.
+    /// Whether the token is not one to send to again, by PHP's rule: FCM answered `404`, or `403` for a
+    /// sender mismatch. PHP: `$report->messageWasSentToUnknownToken()`.
+    ///
+    /// Any `404` counts, and a gateway or a wrong project answers `404` for every token at once. A
+    /// listener that drops tokens goes by [`is_unusable_token`](Self::is_unusable_token).
     #[must_use]
     pub fn is_unknown_token(&self) -> bool {
         self.error().is_some_and(SendError::is_unknown_token)
+    }
+
+    /// Whether FCM spoke about the token itself, so that it is one to drop: it is not registered any
+    /// more, or it belongs to another project.
+    #[must_use]
+    pub fn is_unusable_token(&self) -> bool {
+        self.error().is_some_and(SendError::is_unusable_token)
     }
 
     pub(crate) fn for_tokens(report: &SendReport) -> Self {
@@ -250,12 +259,11 @@ pub struct FcmTopicChannel;
 impl FcmTopicChannel {
     /// `FcmTopicChannel::send()`: the route's topic, or the message's own.
     async fn send(route: TopicRoute, message: FcmMessage) -> laravel::Result<()> {
+        // A notifiable that is not routed to a topic goes to the topic its message names. A message
+        // that names none sends nothing, as in PHP, where `send()` returns `null`.
         let topic = match &route {
             TopicRoute::Named(topic) => topic.clone(),
-            TopicRoute::FromMessage => message
-                .topic_name()
-                .ok_or(laravel_rust_fcm_core::Error::MissingTarget)?
-                .to_owned(),
+            TopicRoute::FromMessage => message.topic_name().unwrap_or_default().to_owned(),
         };
         // PHP: `empty($topic)`, and `send()` returns `null`. `empty()` holds for `"0"` too, and
         // `toArray()` drops a topic `"0"` besides.
@@ -263,26 +271,19 @@ impl FcmTopicChannel {
             return Ok(());
         }
         let fcm = laravel::resolve::<Fcm>().await?;
-        let message = message.topic(topic);
+        // PHP: `$message->topic($topic)`.
+        let message = message.topic(&topic);
         if let Some(fake) = fcm.fake() {
-            return fake
-                .to_topic(
-                    message.client_name(),
-                    &message,
-                    message.topic_name().unwrap_or_default(),
-                )
-                .await;
+            return fake.to_topic(message.client_name(), &message, &topic).await;
         }
+        // The route's topic wins over whatever target the message's custom options name.
         let client = fcm.client(message.client_name())?;
-        match client.send(&message).await {
+        match client.send_to_topic(&message, &topic).await {
             Ok(_) => Ok(()),
             Err(laravel_rust_fcm_core::Error::Messaging(exception)) => {
-                NotificationFailed::for_topic(
-                    MessageTarget::topic(message.topic_name().unwrap_or_default()),
-                    exception,
-                )
-                .dispatch()
-                .await
+                NotificationFailed::for_topic(MessageTarget::topic(&topic), exception)
+                    .dispatch()
+                    .await
             }
             // What is not FCM's answer is an error, as the exception PHP does not catch.
             Err(error) => Err(error.into()),

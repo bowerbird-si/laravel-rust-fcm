@@ -3,7 +3,9 @@
 use std::time::Duration;
 
 use laravel::http::client::reqwest;
-use laravel_rust_fcm_core::{HttpRequest, HttpResponse, MAX_RESPONSE_BYTES, Transport, TransportError};
+use laravel_rust_fcm_core::{
+    Endpoints, HttpRequest, HttpResponse, MAX_RESPONSE_BYTES, Transport, TransportError, is_loopback_endpoint,
+};
 
 use crate::config::{ConfigError, FcmConfig};
 
@@ -15,35 +17,65 @@ use crate::config::{ConfigError, FcmConfig};
 /// delivery, and this crate alone decides what is sent.
 pub struct FcmTransport {
     http: reqwest::Client,
+    /// The same client without a proxy, for a request to a local server standing in for Google.
+    direct: Option<reqwest::Client>,
     timeout: Duration,
 }
 
 impl FcmTransport {
-    pub(crate) fn new(config: &FcmConfig, loopback: bool) -> Result<Self, ConfigError> {
+    /// The transport for these endpoints, on an HTTP client the package builds from the settings.
+    ///
+    /// It is for an application that puts its own [`Client`](laravel_rust_fcm_core::Client) together;
+    /// the [`Fcm`](crate::Fcm) service makes one per sender the same way. A request to a loopback
+    /// address goes out without a proxy, whichever of the two endpoints is on loopback: it is in
+    /// clear, and a proxy the environment names would read the token it carries.
+    ///
+    /// # Errors
+    ///
+    /// [`ConfigError`] when the HTTP client could not be built.
+    pub fn new(config: &FcmConfig, endpoints: &Endpoints) -> Result<Self, ConfigError> {
         install_tls_provider();
-        let mut builder = reqwest::Client::builder()
-            .redirect(reqwest::redirect::Policy::none())
-            .retry(reqwest::retry::never())
-            .connect_timeout(*config.connect_timeout);
+        let build = |direct: bool| {
+            let mut builder = reqwest::Client::builder()
+                .redirect(reqwest::redirect::Policy::none())
+                .retry(reqwest::retry::never())
+                .connect_timeout(*config.connect_timeout);
+            if direct {
+                builder = builder.no_proxy();
+            }
+            builder.build().map_err(|error| {
+                ConfigError::new(format!(
+                    "the HTTP client of the FCM sender could not be built: {error}"
+                ))
+            })
+        };
         // A loopback endpoint is a local server standing in for FCM. A proxy the environment names
-        // would come between the two, and read the request.
-        if loopback {
-            builder = builder.no_proxy();
-        }
-        let http = builder.build().map_err(|error| {
-            ConfigError::new(format!(
-                "the HTTP client of the FCM sender could not be built: {error}"
-            ))
-        })?;
+        // would come between the two, and read the request: a token from Google, when only the FCM
+        // endpoint is on loopback. So each request to a loopback address goes out without a proxy, on
+        // its own client, and a request to any other address keeps the proxies it would use.
+        let loopback = is_loopback_endpoint(endpoints.fcm()) || is_loopback_endpoint(endpoints.token());
+        let direct = loopback.then(|| build(true)).transpose()?;
+        let http = build(false)?;
 
         Ok(Self {
             http,
+            direct,
             timeout: *config.timeout,
         })
     }
 
     async fn post(&self, request: HttpRequest) -> Result<HttpResponse, TransportError> {
-        let mut send = self.http.post(&request.url);
+        let http = if is_loopback_endpoint(&request.url) {
+            // Fail closed: a request in clear never goes through a proxy.
+            self.direct.as_ref().ok_or_else(|| {
+                TransportError::Connect(
+                    "no HTTP client without a proxy was made for a loopback address".to_owned(),
+                )
+            })?
+        } else {
+            &self.http
+        };
+        let mut send = http.post(&request.url);
         for (name, value) in &request.headers {
             send = send.header(name, value);
         }

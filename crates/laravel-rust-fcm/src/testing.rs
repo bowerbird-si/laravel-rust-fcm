@@ -35,7 +35,7 @@ use std::sync::{Arc, Mutex};
 use laravel::config::app::Environment;
 use laravel_rust_fcm_core::{
     Error, FcmMessage, MessageTarget, MulticastSendReport, SendError, SendErrorKind, SendReport, TargetKind,
-    payload, to_token,
+    payload, to_token, to_topic,
 };
 use serde_json::{Value, json};
 
@@ -46,7 +46,8 @@ use crate::service::Fcm;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum Failure {
-    /// FCM does not know the token: the app was unregistered, or it belongs to another project.
+    /// FCM does not know the token: the app was unregistered, as FCM says with `404` and the reason
+    /// `UNREGISTERED`. It is one to drop.
     NotFound,
     /// FCM calls the token invalid.
     InvalidToken,
@@ -59,25 +60,48 @@ pub enum Failure {
 }
 
 impl Failure {
-    /// The failure as the port reports it.
+    /// The failure as the port reports it, as FCM's reply says it.
     fn error(self) -> SendError {
-        let (kind, message, retry_after) = match self {
-            Self::NotFound => (SendErrorKind::NotFound, "Requested entity was not found.", None),
+        let unregistered = json!({
+            "error": {
+                "code": 404,
+                "message": "Requested entity was not found.",
+                "status": "NOT_FOUND",
+                "details": [{ "errorCode": "UNREGISTERED" }],
+            }
+        });
+        let nothing = Value::Array(Vec::new());
+        let (kind, message, errors, retry_after) = match self {
+            Self::NotFound => (
+                SendErrorKind::NotFound,
+                "Requested entity was not found.",
+                unregistered,
+                None,
+            ),
             Self::InvalidToken => (
                 SendErrorKind::InvalidMessage,
                 "The registration token is not a valid FCM registration token.",
+                nothing,
                 None,
             ),
-            Self::SenderIdMismatch => (SendErrorKind::SenderIdMismatch, "SenderId mismatch", None),
-            Self::QuotaExceeded => (SendErrorKind::QuotaExceeded, "Quota exceeded.", Some(30)),
+            Self::SenderIdMismatch => (
+                SendErrorKind::SenderIdMismatch,
+                "SenderId mismatch",
+                nothing,
+                None,
+            ),
+            Self::QuotaExceeded => (SendErrorKind::QuotaExceeded, "Quota exceeded.", nothing, Some(30)),
             Self::Unavailable => (
                 SendErrorKind::ServerUnavailable,
                 "The service is currently unavailable.",
+                nothing,
                 Some(120),
             ),
         };
 
-        SendError::new(kind, message).with_retry_after(retry_after.map(std::time::Duration::from_secs))
+        SendError::new(kind, message)
+            .with_errors(errors)
+            .with_retry_after(retry_after.map(std::time::Duration::from_secs))
     }
 }
 
@@ -102,7 +126,7 @@ pub(crate) struct FakeState {
 
 #[derive(Debug, Default)]
 struct Record {
-    failures: Vec<(String, Failure)>,
+    failures: Vec<(MessageTarget, Failure)>,
     sent: Vec<SentMessage>,
 }
 
@@ -114,9 +138,11 @@ impl FakeState {
         }
     }
 
-    pub(crate) fn fail(&self, target: &str, failure: Failure) {
+    pub(crate) fn fail(&self, kind: TargetKind, value: &str, failure: Failure) {
         if let Ok(mut record) = self.record.lock() {
-            record.failures.push((target.to_owned(), failure));
+            record
+                .failures
+                .push((MessageTarget::new(kind, value.to_owned()), failure));
         }
     }
 
@@ -151,7 +177,8 @@ impl FakeState {
         message: &FcmMessage,
         topic: &str,
     ) -> laravel::Result<()> {
-        let payload = payload(message)?;
+        // What the channel sends: the route's topic, and no other target the message names.
+        let payload = to_topic(&payload(message)?, topic);
         let target = MessageTarget::topic(topic);
         let failure = self.remember(sender.unwrap_or("default"), target.clone(), payload, false);
         if let Some(failure) = failure {
@@ -226,7 +253,7 @@ impl FakeState {
             let failure = record
                 .failures
                 .iter()
-                .find(|(named, _)| named == target.value())
+                .find(|(named, _)| named == &target)
                 .map(|(_, failure)| *failure);
             record.sent.push(SentMessage {
                 sender: sender.to_owned(),
@@ -252,12 +279,12 @@ impl FcmFake {
     /// Makes FCM answer this failure for every message to this device token. The channel then dispatches
     /// a [`NotificationFailed`] for it, as it does for a real failure.
     pub fn fail_token(&self, token: &str, failure: Failure) -> &Self {
-        self.fail(token, failure)
+        self.fail(TargetKind::Token, token, failure)
     }
 
     /// Makes FCM answer this failure for every message to this topic.
     pub fn fail_topic(&self, topic: &str, failure: Failure) -> &Self {
-        self.fail(topic, failure)
+        self.fail(TargetKind::Topic, topic, failure)
     }
 
     /// Forgets every failure and every message, as a fresh fake stands.
@@ -317,7 +344,7 @@ impl FcmFake {
     /// Panics unless the last message to this device token has `notification.title` set to `title`.
     #[track_caller]
     pub fn assert_sent_title(&self, token: &str, title: &str) -> &Self {
-        assert_with(self.sent_to(token), token, |sent| {
+        assert_last(self.sent_to(token), token, |sent| {
             sent["notification"]["title"] == title
         });
         self
@@ -331,9 +358,9 @@ impl FcmFake {
             .collect()
     }
 
-    fn fail(&self, target: &str, failure: Failure) -> &Self {
+    fn fail(&self, kind: TargetKind, value: &str, failure: Failure) -> &Self {
         if let Some(state) = self.state() {
-            state.fail(target, failure);
+            state.fail(kind, value, failure);
         }
         self
     }
@@ -348,6 +375,15 @@ fn assert_with(sent: Vec<Value>, target: &str, check: impl Fn(&Value) -> bool) {
     assert!(
         sent.iter().any(check),
         "expected a message to {target} that passes the check, got {} message(s): {sent:?}",
+        sent.len()
+    );
+}
+
+#[track_caller]
+fn assert_last(sent: Vec<Value>, target: &str, check: impl Fn(&Value) -> bool) {
+    assert!(
+        sent.last().is_some_and(check),
+        "expected the last message to {target} to pass the check, got {} message(s): {sent:?}",
         sent.len()
     );
 }

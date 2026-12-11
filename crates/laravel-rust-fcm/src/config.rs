@@ -116,7 +116,7 @@ pub struct Sender {
 ///     config.section_mut::<FcmConfig>().timeout = std::time::Duration::from_secs(2).into();
 /// });
 /// ```
-#[derive(Debug, Clone, Section)]
+#[derive(Clone, Section)]
 #[non_exhaustive]
 pub struct FcmConfig {
     /// The key of the default sender (`FCM_CREDENTIALS`): a service-account key file, or its JSON. It is
@@ -125,7 +125,7 @@ pub struct FcmConfig {
     pub credentials: Credentials,
     /// The other senders (`FCM_SENDERS`), as `name=path`, separated by commas. A path, because the list is
     /// split on commas and a key's JSON has some of its own. A sender whose key is given in code goes in
-    /// [`senders`](Self::senders) instead.
+    /// [`senders`](Self::senders) instead. The entries are not shown by `Debug`.
     #[env("FCM_SENDERS", separator = ",", default = Vec::new())]
     pub senders_setting: Vec<String>,
     /// The other senders whose key was given in code, with [`sender`](Self::sender).
@@ -144,6 +144,54 @@ pub struct FcmConfig {
     /// How long connecting may take (`FCM_CONNECT_TIMEOUT`). The default is 10 seconds.
     #[env("FCM_CONNECT_TIMEOUT", seconds, default = 10)]
     pub connect_timeout: ExactDuration,
+}
+
+impl fmt::Debug for FcmConfig {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        // The settings are not shown as they were given: an endpoint may hold a password, and an entry
+        // of `FCM_SENDERS` a key's JSON, put there by mistake. What is shown is what each one names.
+        let address = |given: &str, default: &str, variable: &str| {
+            if given == default {
+                "Google's address".to_owned()
+            } else {
+                format!("another address, from `{variable}`")
+            }
+        };
+        f.debug_struct("FcmConfig")
+            .field("credentials", &self.credentials)
+            .field(
+                "senders_setting",
+                &self
+                    .senders_setting
+                    .iter()
+                    .map(|entry| sender_name(entry))
+                    .collect::<Vec<_>>(),
+            )
+            .field(
+                "senders",
+                &self
+                    .senders
+                    .iter()
+                    .map(|sender| sender.name.as_str())
+                    .collect::<Vec<_>>(),
+            )
+            .field(
+                "endpoint",
+                &address(&self.endpoint, FCM_ENDPOINT, ENDPOINT_VARIABLE),
+            )
+            .field(
+                "token_endpoint",
+                &address(&self.token_endpoint, TOKEN_ENDPOINT, TOKEN_VARIABLE),
+            )
+            .field("timeout", &self.timeout)
+            .field("connect_timeout", &self.connect_timeout)
+            .finish()
+    }
+}
+
+/// The name an entry of `FCM_SENDERS` gives its sender, and nothing when the entry has no `=`.
+fn sender_name(entry: &str) -> &str {
+    entry.split_once('=').map_or("", |(name, _)| name).trim()
 }
 
 impl FcmConfig {
@@ -165,8 +213,8 @@ impl FcmConfig {
             .senders_setting
             .iter()
             .filter_map(|entry| {
-                entry.split_once('=').map(|(name, path)| Sender {
-                    name: name.trim().to_owned(),
+                entry.split_once('=').map(|(_, path)| Sender {
+                    name: sender_name(entry).to_owned(),
                     credentials: Credentials::file(path.trim()),
                 })
             })
@@ -182,16 +230,16 @@ impl FcmConfig {
     ///
     /// [`ConfigError`] when one of them is not an address the client may post a secret to.
     pub fn endpoints(&self) -> Result<Endpoints, ConfigError> {
-        let refused = |variable: &str| {
-            ConfigError(format!(
-                "`{variable}` has to be an https address, or `http` on a loopback address written as one"
-            ))
+        // The core says what is wrong with the address, and never repeats it: one that is refused may
+        // hold a password or a query.
+        let refused = |variable: &str, error: laravel_rust_fcm_core::Error| {
+            ConfigError(format!("`{variable}`: {error}"))
         };
         Endpoints::new()
             .with_fcm(&self.endpoint)
-            .map_err(|_| refused(ENDPOINT_VARIABLE))?
+            .map_err(|error| refused(ENDPOINT_VARIABLE, error))?
             .with_token(&self.token_endpoint)
-            .map_err(|_| refused(TOKEN_VARIABLE))
+            .map_err(|error| refused(TOKEN_VARIABLE, error))
     }
 
     /// Checks the settings: both endpoints are `https`, or `http` on a loopback address, and both timeouts
@@ -207,13 +255,25 @@ impl FcmConfig {
                 "fcm.timeout and fcm.connect_timeout have to be above zero".to_owned(),
             ));
         }
+        let mut names: Vec<&str> = Vec::new();
         for entry in &self.senders_setting {
-            let name = entry.split_once('=').map_or("", |(name, _)| name).trim();
-            if name.is_empty() || !entry.contains('=') {
+            // A path that is empty is an entry that was cut short, and two senders of one name would
+            // hide one behind the other.
+            let named = entry
+                .split_once('=')
+                .is_some_and(|(_, path)| !sender_name(entry).is_empty() && !path.trim().is_empty());
+            if !named {
                 return Err(ConfigError::new(format!(
                     "{SENDERS_VARIABLE} entries have to be `name=path` to a service-account key file"
                 )));
             }
+            let name = sender_name(entry);
+            if names.contains(&name) {
+                return Err(ConfigError::new(format!(
+                    "{SENDERS_VARIABLE} names the sender `{name}` twice"
+                )));
+            }
+            names.push(name);
         }
 
         Ok(())
@@ -228,5 +288,82 @@ pub struct ConfigError(String);
 impl ConfigError {
     pub(crate) fn new(message: impl Into<String>) -> Self {
         Self(message.into())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use super::{ConfigError, Credentials, FCM_ENDPOINT, FcmConfig, Sender, TOKEN_ENDPOINT};
+
+    /// Settings with something in each of them that must never be shown.
+    fn config() -> FcmConfig {
+        FcmConfig {
+            credentials: Credentials::json(r#"{"private_key": "SYNTHETIC-KEY"}"#),
+            senders_setting: vec![r#"other={"private_key": "SYNTHETIC-SENDER-KEY"}"#.to_owned()],
+            senders: vec![Sender {
+                name: "third".to_owned(),
+                credentials: Credentials::Missing,
+            }],
+            endpoint: "https://user:SYNTHETIC-PASSWORD@example.com/v1".to_owned(),
+            token_endpoint: "https://example.com/token?SYNTHETIC-QUERY=1".to_owned(),
+            timeout: Duration::from_secs(30).into(),
+            connect_timeout: Duration::from_secs(10).into(),
+        }
+    }
+
+    #[test]
+    fn debug_shows_what_the_settings_name_and_never_what_they_hold() {
+        let shown = format!("{:?}", config());
+
+        assert!(shown.contains("Credentials::Json([not shown]"), "{shown}");
+        assert!(shown.contains(r#"["other"]"#), "{shown}");
+        assert!(shown.contains(r#"["third"]"#), "{shown}");
+        assert!(shown.contains("another address, from `FCM_ENDPOINT`"), "{shown}");
+        assert!(!shown.contains("SYNTHETIC"), "{shown}");
+    }
+
+    #[test]
+    fn a_refused_endpoint_is_never_repeated() {
+        let Err(refused) = config().endpoints() else {
+            unreachable!("an endpoint with a password is refused")
+        };
+
+        assert!(
+            refused.to_string().contains("`FCM_ENDPOINT`: the endpoint is not an address the client can post a secret to: it has a user or a password"),
+            "{refused}"
+        );
+        assert!(!refused.to_string().contains("SYNTHETIC"), "{refused}");
+        assert!(!format!("{refused:?}").contains("SYNTHETIC"), "{refused:?}");
+    }
+
+    #[test]
+    fn a_sender_entry_names_one_sender_and_a_key_file() {
+        let mut config = config();
+        config.endpoint = FCM_ENDPOINT.to_owned();
+        config.token_endpoint = TOKEN_ENDPOINT.to_owned();
+        config.senders_setting = vec!["one=/etc/one.json".to_owned(), " two = /etc/two.json".to_owned()];
+        assert!(config.validate().is_ok());
+        let names: Vec<String> = config
+            .other_senders()
+            .into_iter()
+            .map(|sender| sender.name)
+            .collect();
+        assert_eq!(names, ["one", "two", "third"]);
+
+        for entry in ["= /etc/one.json", "one=", "one"] {
+            config.senders_setting = vec![entry.to_owned()];
+            assert!(config.validate().is_err(), "{entry:?}");
+        }
+
+        config.senders_setting = vec![
+            "one=/etc/one.json".to_owned(),
+            " one = /etc/other.json".to_owned(),
+        ];
+        assert_eq!(
+            config.validate(),
+            Err(ConfigError::new("FCM_SENDERS names the sender `one` twice"))
+        );
     }
 }

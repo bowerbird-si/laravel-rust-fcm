@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 
-use laravel_rust_fcm_core::{Client, FcmMessage, MulticastSendReport, is_loopback_endpoint};
+use laravel_rust_fcm_core::{Client, FcmMessage, MulticastSendReport};
 use serde_json::Value;
 
 use crate::config::{ConfigError, Credentials, FcmConfig};
@@ -181,8 +181,7 @@ fn build(config: &FcmConfig, credentials: &Credentials) -> Result<Arc<FcmClient>
     config.validate()?;
     let endpoints = config.endpoints()?;
     let account = credentials.read()?;
-    let loopback = is_loopback_endpoint(endpoints.fcm()) && is_loopback_endpoint(endpoints.token());
-    let transport = FcmTransport::new(config, loopback)?;
+    let transport = FcmTransport::new(config, &endpoints)?;
 
     Ok(Arc::new(Client::with_endpoints(transport, account, endpoints)))
 }
