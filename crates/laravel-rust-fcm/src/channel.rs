@@ -130,7 +130,7 @@ impl Receives<FcmTopicChannel> for Topic {
 /// #[listener]
 /// async fn forget_expired_tokens(event: Event<NotificationFailed>) -> laravel::Result<()> {
 ///     if let Some(token) = event.token()
-///         && event.is_unknown_token()
+///         && event.is_unregistered_token()
 ///     {
 ///         // Delete the device that has this token.
 ///     }
@@ -176,17 +176,20 @@ impl NotificationFailed {
     /// sender mismatch. PHP: `$report->messageWasSentToUnknownToken()`.
     ///
     /// Any `404` counts, and a gateway or a wrong project answers `404` for every token at once. A
-    /// listener that drops tokens goes by [`is_unusable_token`](Self::is_unusable_token).
+    /// listener that drops tokens goes by [`is_unregistered_token`](Self::is_unregistered_token).
     #[must_use]
     pub fn is_unknown_token(&self) -> bool {
         self.error().is_some_and(SendError::is_unknown_token)
     }
 
-    /// Whether FCM spoke about the token itself, so that it is one to drop: it is not registered any
-    /// more, or it belongs to another project.
+    /// Whether FCM said the device token is not registered any more, so that it is one to drop: `404`,
+    /// with the reason `UNREGISTERED` in the details of its error. A topic is never dropped.
+    ///
+    /// A sender mismatch is not this: the token belongs to another project, and is in order there. It
+    /// is the configuration that names the wrong sender, not the device that left.
     #[must_use]
-    pub fn is_unusable_token(&self) -> bool {
-        self.error().is_some_and(SendError::is_unusable_token)
+    pub fn is_unregistered_token(&self) -> bool {
+        self.token().is_some() && self.error().is_some_and(SendError::is_unregistered_token)
     }
 
     pub(crate) fn for_tokens(report: &SendReport) -> Self {

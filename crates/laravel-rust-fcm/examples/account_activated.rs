@@ -50,7 +50,7 @@ impl AccountActivated {
 #[listener]
 pub async fn forget_expired_tokens(event: Event<NotificationFailed>) -> laravel::Result<()> {
     if let Some(token) = event.token()
-        && event.is_unusable_token()
+        && event.is_unregistered_token()
     {
         // Delete the device that has this token.
         tracing::info!(token, "FCM does not know the device token any more");

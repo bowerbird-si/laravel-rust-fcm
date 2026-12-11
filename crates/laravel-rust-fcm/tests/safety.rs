@@ -93,9 +93,9 @@ async fn a_model_whose_message_names_no_topic_is_sent_to_nothing() {
 }
 
 /// PHP's rule takes any `404` for an unknown token. A gateway or a wrong project answers `404` too, so
-/// what is safe to drop is what FCM spoke about itself.
+/// a token is dropped only when FCM said it is not registered.
 #[tokio::test]
-async fn a_token_is_dropped_only_when_fcm_spoke_about_it() {
+async fn a_token_is_dropped_only_when_fcm_said_it_is_not_registered() {
     let not_found = json!({
         "error": {
             "code": 404,
@@ -122,7 +122,11 @@ async fn a_token_is_dropped_only_when_fcm_spoke_about_it() {
                 .expect("a report");
 
             assert_eq!(report.unknown_tokens(), ["gone", "lost"], "PHP's rule");
-            assert_eq!(report.unusable_tokens(), ["gone"], "what FCM spoke about");
+            assert_eq!(
+                report.unregistered_tokens(),
+                ["gone"],
+                "what FCM said of the token"
+            );
 
             // The channel makes an event of each failure, as an application's listener gets them.
             <FcmChannel as Channel>::send(
@@ -143,11 +147,11 @@ async fn a_token_is_dropped_only_when_fcm_spoke_about_it() {
             };
             let gone = of("gone");
             assert!(gone.is_unknown_token());
-            assert!(gone.is_unusable_token());
+            assert!(gone.is_unregistered_token());
             let lost = of("lost");
             assert!(lost.is_unknown_token());
             assert!(
-                !lost.is_unusable_token(),
+                !lost.is_unregistered_token(),
                 "a `404` that does not speak of the token is not one to drop"
             );
         })

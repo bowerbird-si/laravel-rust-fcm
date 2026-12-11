@@ -147,9 +147,10 @@ pub struct FcmConfig {
 }
 
 impl fmt::Debug for FcmConfig {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> std::fmt::Result {
         // The settings are not shown as they were given: an endpoint may hold a password, and an entry
-        // of `FCM_SENDERS` a key's JSON, put there by mistake. What is shown is what each one names.
+        // of `FCM_SENDERS` the JSON of a key, put there by mistake and cut at its commas. Of those
+        // entries only the number is shown: a name read from one may be a fragment of a key.
         let address = |given: &str, default: &str, variable: &str| {
             if given == default {
                 "Google's address".to_owned()
@@ -161,11 +162,7 @@ impl fmt::Debug for FcmConfig {
             .field("credentials", &self.credentials)
             .field(
                 "senders_setting",
-                &self
-                    .senders_setting
-                    .iter()
-                    .map(|entry| sender_name(entry))
-                    .collect::<Vec<_>>(),
+                &format_args!("{} entries", self.senders_setting.len()),
             )
             .field(
                 "senders",
@@ -189,9 +186,27 @@ impl fmt::Debug for FcmConfig {
     }
 }
 
-/// The name an entry of `FCM_SENDERS` gives its sender, and nothing when the entry has no `=`.
-fn sender_name(entry: &str) -> &str {
-    entry.split_once('=').map_or("", |(name, _)| name).trim()
+/// The name and the path an entry of `FCM_SENDERS` gives, when it is `name=path` and both are ones.
+///
+/// A name is up to 64 ASCII letters, digits, `-`, `_` and `.`. A path is up to 4096 bytes without a
+/// brace, a quote or a control character. The JSON of a key, put in `FCM_SENDERS` by mistake, is no
+/// path: it is refused there, and never repeated in an error or by [`fmt::Debug`].
+fn sender_of(entry: &str) -> Option<(&str, &str)> {
+    let (name, path) = entry.split_once('=')?;
+    let name = name.trim();
+    let path = path.trim();
+    let is_name = !name.is_empty()
+        && name.len() <= 64
+        && name
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.'));
+    let is_path = !path.is_empty()
+        && path.len() <= 4096
+        && path
+            .bytes()
+            .all(|byte| !matches!(byte, b'{' | b'"') && !byte.is_ascii_control());
+
+    (is_name && is_path).then_some((name, path))
 }
 
 impl FcmConfig {
@@ -213,9 +228,9 @@ impl FcmConfig {
             .senders_setting
             .iter()
             .filter_map(|entry| {
-                entry.split_once('=').map(|(_, path)| Sender {
-                    name: sender_name(entry).to_owned(),
-                    credentials: Credentials::file(path.trim()),
+                sender_of(entry).map(|(name, path)| Sender {
+                    name: name.to_owned(),
+                    credentials: Credentials::file(path),
                 })
             })
             .collect();
@@ -257,23 +272,30 @@ impl FcmConfig {
         }
         let mut names: Vec<&str> = Vec::new();
         for entry in &self.senders_setting {
-            // A path that is empty is an entry that was cut short, and two senders of one name would
-            // hide one behind the other.
-            let named = entry
-                .split_once('=')
-                .is_some_and(|(_, path)| !sender_name(entry).is_empty() && !path.trim().is_empty());
-            if !named {
+            // An entry that is not `name=path` to a key file is refused: an empty name or path, a name
+            // that is not one, or the JSON of a key put here by mistake.
+            let Some((name, _)) = sender_of(entry) else {
                 return Err(ConfigError::new(format!(
                     "{SENDERS_VARIABLE} entries have to be `name=path` to a service-account key file"
                 )));
-            }
-            let name = sender_name(entry);
+            };
             if names.contains(&name) {
                 return Err(ConfigError::new(format!(
-                    "{SENDERS_VARIABLE} names the sender `{name}` twice"
+                    "the sender `{name}` is named twice: in `{SENDERS_VARIABLE}` or in code, a name is used once"
                 )));
             }
             names.push(name);
+        }
+        // A sender added in code does not replace one of the environment: two senders of one name
+        // would hide one behind the other.
+        for sender in &self.senders {
+            if names.contains(&sender.name.as_str()) {
+                return Err(ConfigError::new(format!(
+                    "the sender `{}` is named twice: in `{SENDERS_VARIABLE}` or in code, a name is used once",
+                    sender.name
+                )));
+            }
+            names.push(&sender.name);
         }
 
         Ok(())
@@ -318,10 +340,29 @@ mod tests {
         let shown = format!("{:?}", config());
 
         assert!(shown.contains("Credentials::Json([not shown]"), "{shown}");
-        assert!(shown.contains(r#"["other"]"#), "{shown}");
+        assert!(shown.contains("senders_setting: 1 entries"), "{shown}");
         assert!(shown.contains(r#"["third"]"#), "{shown}");
         assert!(shown.contains("another address, from `FCM_ENDPOINT`"), "{shown}");
         assert!(!shown.contains("SYNTHETIC"), "{shown}");
+    }
+
+    #[test]
+    fn a_key_put_in_the_senders_by_mistake_is_never_shown() {
+        // The JSON of a key in `FCM_SENDERS` is cut at its commas: the fragments are entries.
+        let mut config = config();
+        config.senders_setting = vec![
+            "europe=/etc/laravel/europe.json".to_owned(),
+            r#"europe={"type":"service_account""#.to_owned(),
+            "\"private_key\":\"-----BEGIN PRIVATE KEY-----\\nMIIBVAIBADANBgkq".to_owned(),
+            "CwIDAQAB\\n-----END PRIVATE KEY-----\"}".to_owned(),
+        ];
+
+        let shown = format!("{config:?}");
+
+        assert!(shown.contains("senders_setting: 4 entries"), "{shown}");
+        assert!(!shown.contains("MIIB"), "{shown}");
+        assert!(!shown.contains("CwIDAQAB"), "{shown}");
+        assert!(!shown.contains("BEGIN PRIVATE KEY"), "{shown}");
     }
 
     #[test]
@@ -343,27 +384,51 @@ mod tests {
         let mut config = config();
         config.endpoint = FCM_ENDPOINT.to_owned();
         config.token_endpoint = TOKEN_ENDPOINT.to_owned();
-        config.senders_setting = vec!["one=/etc/one.json".to_owned(), " two = /etc/two.json".to_owned()];
+        config.senders_setting = vec![
+            "one=/etc/one.json".to_owned(),
+            " two = /etc/two.json".to_owned(),
+            "a-b_c.d=/etc/three.json".to_owned(),
+        ];
         assert!(config.validate().is_ok());
         let names: Vec<String> = config
             .other_senders()
             .into_iter()
             .map(|sender| sender.name)
             .collect();
-        assert_eq!(names, ["one", "two", "third"]);
+        assert_eq!(names, ["one", "two", "a-b_c.d", "third"]);
 
-        for entry in ["= /etc/one.json", "one=", "one"] {
+        for entry in [
+            "= /etc/one.json",
+            "one=",
+            "one",
+            "o ne=/etc/one.json",
+            // The JSON of a key, put here by mistake.
+            r#"europe={"type":"service_account"}"#,
+        ] {
             config.senders_setting = vec![entry.to_owned()];
-            assert!(config.validate().is_err(), "{entry:?}");
+            let refused = match config.validate() {
+                Err(error) => error.to_string(),
+                Ok(()) => panic!("{entry:?} is refused"),
+            };
+            assert!(
+                refused.contains("entries have to be `name=path`"),
+                "{entry:?}: {refused}"
+            );
+            assert!(!refused.contains("private_key"), "{refused}");
         }
 
+        let twice = "the sender `one` is named twice: in `FCM_SENDERS` or in code, a name is used once";
         config.senders_setting = vec![
             "one=/etc/one.json".to_owned(),
             " one = /etc/other.json".to_owned(),
         ];
+        assert_eq!(config.validate(), Err(ConfigError::new(twice)));
+
+        // A sender added in code does not replace one of the environment.
+        config.senders_setting = vec!["third=/etc/three.json".to_owned()];
         assert_eq!(
             config.validate(),
-            Err(ConfigError::new("FCM_SENDERS names the sender `one` twice"))
+            Err(ConfigError::new(twice.replace("`one`", "`third`")))
         );
     }
 }
