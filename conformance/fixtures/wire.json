@@ -1631,6 +1631,281 @@
             }
         },
         {
+            "id": "wire:send:apns-headers-not-a-map",
+            "in": {
+                "op": "send",
+                "message": {
+                    "calls": [
+                        [
+                            "token",
+                            "token"
+                        ],
+                        [
+                            "data",
+                            {
+                                "a": "b"
+                            }
+                        ],
+                        [
+                            "ios",
+                            {
+                                "headers": "10"
+                            }
+                        ]
+                    ]
+                }
+            },
+            "out": {
+                "throws": {
+                    "class": "TypeError",
+                    "message": "Kreait\\Firebase\\Messaging\\ApnsConfig::__construct(): Argument #1 ($headers) must be of type array, string given, called in the oracle"
+                },
+                "requests": [],
+                "token_requests": 0
+            }
+        },
+        {
+            "id": "wire:send:apns-payload-not-a-map",
+            "in": {
+                "op": "send",
+                "message": {
+                    "calls": [
+                        [
+                            "token",
+                            "token"
+                        ],
+                        [
+                            "data",
+                            {
+                                "a": "b"
+                            }
+                        ],
+                        [
+                            "ios",
+                            {
+                                "payload": "x"
+                            }
+                        ]
+                    ]
+                }
+            },
+            "out": {
+                "throws": {
+                    "class": "TypeError",
+                    "message": "Kreait\\Firebase\\Messaging\\ApnsConfig::__construct(): Argument #2 ($payload) must be of type array, string given, called in the oracle"
+                },
+                "requests": [],
+                "token_requests": 0
+            }
+        },
+        {
+            "id": "wire:send:apns-payload-aps-not-a-map",
+            "in": {
+                "op": "send",
+                "message": {
+                    "calls": [
+                        [
+                            "token",
+                            "token"
+                        ],
+                        [
+                            "data",
+                            {
+                                "a": "b"
+                            }
+                        ],
+                        [
+                            "ios",
+                            {
+                                "payload": {
+                                    "aps": "x"
+                                }
+                            }
+                        ]
+                    ]
+                }
+            },
+            "out": {
+                "throws": {
+                    "class": "TypeError",
+                    "message": "Cannot access offset of type string on string"
+                },
+                "requests": [],
+                "token_requests": 0
+            }
+        },
+        {
+            "id": "wire:send:apns-fcm-options-not-a-map",
+            "in": {
+                "op": "send",
+                "message": {
+                    "calls": [
+                        [
+                            "token",
+                            "token"
+                        ],
+                        [
+                            "data",
+                            {
+                                "a": "b"
+                            }
+                        ],
+                        [
+                            "ios",
+                            {
+                                "fcm_options": "x"
+                            }
+                        ]
+                    ]
+                }
+            },
+            "out": {
+                "throws": {
+                    "class": "TypeError",
+                    "message": "Kreait\\Firebase\\Messaging\\ApnsConfig::__construct(): Argument #3 ($fcmOptions) must be of type array, string given, called in the oracle"
+                },
+                "requests": [],
+                "token_requests": 0
+            }
+        },
+        {
+            "id": "wire:send:apns-not-a-map",
+            "in": {
+                "op": "send",
+                "message": {
+                    "calls": [
+                        [
+                            "token",
+                            "token"
+                        ],
+                        [
+                            "notification",
+                            {
+                                "$notification": {
+                                    "title": "title"
+                                }
+                            }
+                        ],
+                        [
+                            "custom",
+                            {
+                                "apns": "x"
+                            }
+                        ]
+                    ]
+                }
+            },
+            "out": {
+                "result": {
+                    "name": "projects/conformance-synthetic-project/messages/1234567890"
+                },
+                "requests": [
+                    {
+                        "method": "POST",
+                        "url": "https://fcm.googleapis.com/v1/projects/conformance-synthetic-project/messages:send",
+                        "headers": {
+                            "content-type": "application/json; charset=UTF-8",
+                            "content-length": "108",
+                            "accept": "application/json, text/plain;q=0.9",
+                            "authorization": "Bearer synthetic-access-token"
+                        },
+                        "body": "{\"message\":{\"token\":\"token\",\"notification\":{\"title\":\"title\"},\"apns\":{\"headers\":{\"apns-push-type\":\"alert\"}}}}"
+                    }
+                ],
+                "token_requests": 1
+            }
+        },
+        {
+            "id": "wire:send:custom-data-with-a-number",
+            "in": {
+                "op": "send",
+                "message": {
+                    "calls": [
+                        [
+                            "token",
+                            "token"
+                        ],
+                        [
+                            "custom",
+                            {
+                                "data": {
+                                    "a": 1
+                                }
+                            }
+                        ]
+                    ]
+                }
+            },
+            "out": {
+                "throws": {
+                    "class": "TypeError",
+                    "message": "Kreait\\Firebase\\Messaging\\MessageData::isBinary(): Argument #1 ($value) must be of type string, int given, called in the oracle"
+                },
+                "requests": [],
+                "token_requests": 0
+            }
+        },
+        {
+            "id": "wire:send:custom-data-as-a-list",
+            "in": {
+                "op": "send",
+                "message": {
+                    "calls": [
+                        [
+                            "token",
+                            "token"
+                        ],
+                        [
+                            "custom",
+                            {
+                                "data": [
+                                    "a",
+                                    "b"
+                                ]
+                            }
+                        ]
+                    ]
+                }
+            },
+            "out": {
+                "throws": {
+                    "class": "TypeError",
+                    "message": "Kreait\\Firebase\\Messaging\\MessageData::assertValidKey(): Argument #1 ($key) must be of type string, int given, called in the oracle"
+                },
+                "requests": [],
+                "token_requests": 0
+            }
+        },
+        {
+            "id": "wire:send:data-integer-keys",
+            "in": {
+                "op": "send",
+                "message": {
+                    "calls": [
+                        [
+                            "token",
+                            "token"
+                        ],
+                        [
+                            "data",
+                            [
+                                "a",
+                                "b"
+                            ]
+                        ]
+                    ]
+                }
+            },
+            "out": {
+                "throws": {
+                    "class": "TypeError",
+                    "message": "Kreait\\Firebase\\Messaging\\MessageData::assertValidKey(): Argument #1 ($key) must be of type string, int given, called in the oracle"
+                },
+                "requests": [],
+                "token_requests": 0
+            }
+        },
+        {
             "id": "wire:multicast:three-tokens",
             "in": {
                 "op": "send_multicast",

@@ -1,0 +1,456 @@
+//! What FCM answered for each target. PHP: `Kreait\Firebase\Messaging\SendReport` and
+//! `MulticastSendReport`, and the `MessagingException` classes each failure holds.
+
+use std::time::Duration;
+
+use serde_json::Value;
+use thiserror::Error;
+
+/// What a message was sent to. PHP: `Kreait\Firebase\Messaging\MessageTarget`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum TargetKind {
+    /// A device token.
+    Token,
+    /// A topic.
+    Topic,
+    /// A condition.
+    Condition,
+    /// A message that names none of the three.
+    Unknown,
+}
+
+/// Where a message went. PHP: `Kreait\Firebase\Messaging\MessageTarget`.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct MessageTarget {
+    kind: TargetKind,
+    value: String,
+}
+
+impl MessageTarget {
+    /// A device token.
+    #[must_use]
+    pub fn token(value: impl Into<String>) -> Self {
+        Self::new(TargetKind::Token, value)
+    }
+
+    /// A topic.
+    #[must_use]
+    pub fn topic(value: impl Into<String>) -> Self {
+        Self::new(TargetKind::Topic, value)
+    }
+
+    /// A condition.
+    #[must_use]
+    pub fn condition(value: impl Into<String>) -> Self {
+        Self::new(TargetKind::Condition, value)
+    }
+
+    /// A target of another kind.
+    #[must_use]
+    pub fn new(kind: TargetKind, value: impl Into<String>) -> Self {
+        Self {
+            kind,
+            value: value.into(),
+        }
+    }
+
+    /// Which of the three it is.
+    #[must_use]
+    pub fn kind(&self) -> TargetKind {
+        self.kind
+    }
+
+    /// The token, the topic or the condition.
+    #[must_use]
+    pub fn value(&self) -> &str {
+        &self.value
+    }
+}
+
+impl From<&str> for MessageTarget {
+    fn from(value: &str) -> Self {
+        Self::token(value)
+    }
+}
+
+impl From<String> for MessageTarget {
+    fn from(value: String) -> Self {
+        Self::token(value)
+    }
+}
+
+/// The kind of failure FCM reported. Each is the `Kreait\Firebase\Exception\Messaging` class of that name in
+/// PHP.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum SendErrorKind {
+    /// A message or a list of tokens the client refuses. PHP: `InvalidArgument`.
+    InvalidArgument,
+    /// FCM answered `400`. PHP: `InvalidMessage`.
+    InvalidMessage,
+    /// FCM answered `401`, or `403` for a reason other than a sender mismatch. PHP: `AuthenticationError`.
+    AuthenticationError,
+    /// The token belongs to another Firebase project: FCM answered `403` and said so. PHP: `SenderIdMismatch`.
+    SenderIdMismatch,
+    /// FCM answered `404`: the token is not known to the project. PHP: `NotFound`.
+    NotFound,
+    /// FCM answered `429`. PHP: `QuotaExceeded`.
+    QuotaExceeded,
+    /// FCM answered `500`. PHP: `ServerError`.
+    ServerError,
+    /// FCM answered `502` or `503`. PHP: `ServerUnavailable`.
+    ServerUnavailable,
+    /// FCM answered with another status.
+    MessagingError,
+    /// The request never got a reply. PHP: `ApiConnectionFailed`.
+    ApiConnectionFailed,
+}
+
+/// Why FCM did not take a message for one target. PHP: the `MessagingException` the `SendReport` holds.
+#[derive(Debug, Clone, PartialEq, Eq, Error)]
+#[error("{message}")]
+pub struct SendError {
+    kind: SendErrorKind,
+    message: String,
+    errors: Value,
+    retry_after: Option<Duration>,
+}
+
+impl SendError {
+    pub(crate) fn new(kind: SendErrorKind, message: impl Into<String>) -> Self {
+        Self {
+            kind,
+            message: message.into(),
+            errors: Value::Array(Vec::new()),
+            retry_after: None,
+        }
+    }
+
+    /// The failure of a request that never got a reply. PHP: `ApiConnectionFailed`, with the transport's
+    /// message.
+    #[must_use]
+    pub fn connection(message: impl Into<String>) -> Self {
+        Self::new(SendErrorKind::ApiConnectionFailed, message)
+    }
+
+    /// Which failure it is.
+    #[must_use]
+    pub fn kind(&self) -> SendErrorKind {
+        self.kind
+    }
+
+    /// What FCM said, or its whole reply when it said nothing it documents. PHP: `getMessage()`.
+    #[must_use]
+    pub fn message(&self) -> &str {
+        &self.message
+    }
+
+    /// FCM's reply as JSON, and an empty list when the reply was not JSON. PHP: `errors()`.
+    #[must_use]
+    pub fn errors(&self) -> &Value {
+        &self.errors
+    }
+
+    /// How long FCM asked to wait before another attempt, from its `Retry-After` header. PHP:
+    /// `QuotaExceeded::retryAfter()` and `ServerUnavailable::retryAfter()`, which give a moment instead.
+    #[must_use]
+    pub fn retry_after(&self) -> Option<Duration> {
+        self.retry_after
+    }
+
+    /// Whether FCM called the token invalid, which it says in words. PHP:
+    /// `SendReport::messageTargetWasInvalid()`, which matches `((not.+valid)|invalid).+token` on the message.
+    #[must_use]
+    pub fn is_invalid_token(&self) -> bool {
+        target_was_invalid(&self.message)
+    }
+
+    /// Whether FCM refused the message itself, whatever the target. PHP: `SendReport::messageWasInvalid()`.
+    #[must_use]
+    pub fn is_invalid_message(&self) -> bool {
+        self.kind == SendErrorKind::InvalidMessage
+    }
+
+    /// Whether the token is not one to send to again: it is not known to the project, or it belongs to
+    /// another. PHP: `SendReport::messageWasSentToUnknownToken()`.
+    #[must_use]
+    pub fn is_unknown_token(&self) -> bool {
+        matches!(
+            self.kind,
+            SendErrorKind::NotFound | SendErrorKind::SenderIdMismatch
+        )
+    }
+
+    pub(crate) fn with_errors(mut self, errors: Value) -> Self {
+        self.errors = errors;
+        self
+    }
+
+    pub(crate) fn with_retry_after(mut self, retry_after: Option<Duration>) -> Self {
+        self.retry_after = retry_after;
+        self
+    }
+}
+
+/// PHP's `preg_match('/((not.+valid)|invalid).+token/i', $message)`, read a line at a time as the expression
+/// does: `not`, then a character, then `valid`, then a character, then `token`; or `invalid`, then a
+/// character, then `token`.
+fn target_was_invalid(message: &str) -> bool {
+    message.lines().any(|line| {
+        let line = line.to_lowercase();
+        // `invalid`, then at least one character, then `token`.
+        if let Some(invalid) = line.find("invalid")
+            && line
+                .get(invalid + "invalid".len() + 1..)
+                .is_some_and(|rest| rest.contains("token"))
+        {
+            return true;
+        }
+        // `not`, then at least one character, then `valid`, then at least one character, then `token`.
+        let mut from = 0;
+        while let Some(not) = line[from..].find("not") {
+            let after_not = from + not + "not".len();
+            if let Some(valid) = line.get(after_not..).and_then(|rest| rest.find("valid"))
+                && valid > 0
+                && line
+                    .get(after_not + valid + "valid".len() + 1..)
+                    .is_some_and(|rest| rest.contains("token"))
+            {
+                return true;
+            }
+            from = after_not;
+        }
+        false
+    })
+}
+
+/// What FCM answered for one target. PHP: `Kreait\Firebase\Messaging\SendReport`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SendReport {
+    target: MessageTarget,
+    result: Option<Value>,
+    error: Option<SendError>,
+}
+
+impl SendReport {
+    /// A report for a message FCM took. PHP: `SendReport::success()`.
+    #[must_use]
+    pub fn success(target: impl Into<MessageTarget>, result: Value) -> Self {
+        Self {
+            target: target.into(),
+            result: Some(result),
+            error: None,
+        }
+    }
+
+    /// A report for a message FCM refused, or that never reached it. PHP: `SendReport::failure()`.
+    #[must_use]
+    pub fn failure(target: impl Into<MessageTarget>, error: SendError) -> Self {
+        Self {
+            target: target.into(),
+            result: None,
+            error: Some(error),
+        }
+    }
+
+    pub(crate) fn into_parts(self) -> (MessageTarget, Option<Value>, Option<SendError>) {
+        (self.target, self.result, self.error)
+    }
+
+    /// Where the message went. PHP: `SendReport::target()`.
+    #[must_use]
+    pub fn target(&self) -> &MessageTarget {
+        &self.target
+    }
+
+    /// Whether FCM took the message. PHP: `SendReport::isSuccess()`.
+    #[must_use]
+    pub fn is_success(&self) -> bool {
+        self.error.is_none()
+    }
+
+    /// Whether FCM refused the message or never got it. PHP: `SendReport::isFailure()`.
+    #[must_use]
+    pub fn is_failure(&self) -> bool {
+        self.error.is_some()
+    }
+
+    /// What FCM answered, for a message it took. PHP: `SendReport::result()`.
+    #[must_use]
+    pub fn result(&self) -> Option<&Value> {
+        self.result.as_ref()
+    }
+
+    /// Why FCM refused the message. PHP: `SendReport::error()`.
+    #[must_use]
+    pub fn error(&self) -> Option<&SendError> {
+        self.error.as_ref()
+    }
+
+    /// Whether FCM called the token invalid. PHP: `SendReport::messageTargetWasInvalid()`.
+    #[must_use]
+    pub fn target_was_invalid(&self) -> bool {
+        self.error.as_ref().is_some_and(SendError::is_invalid_token)
+    }
+
+    /// Whether FCM refused the message itself. PHP: `SendReport::messageWasInvalid()`.
+    #[must_use]
+    pub fn message_was_invalid(&self) -> bool {
+        self.error.as_ref().is_some_and(SendError::is_invalid_message)
+    }
+
+    /// Whether the token is not one to send to again. PHP: `SendReport::messageWasSentToUnknownToken()`.
+    #[must_use]
+    pub fn was_sent_to_unknown_token(&self) -> bool {
+        self.error.as_ref().is_some_and(SendError::is_unknown_token)
+    }
+}
+
+/// What FCM answered for a list of targets, one report each and in the order they were given. PHP:
+/// `Kreait\Firebase\Messaging\MulticastSendReport`.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct MulticastSendReport {
+    items: Vec<SendReport>,
+}
+
+impl MulticastSendReport {
+    /// A report of these reports. PHP: `MulticastSendReport::withItems()`.
+    #[must_use]
+    pub fn from_items(items: Vec<SendReport>) -> Self {
+        Self { items }
+    }
+
+    /// How many targets were sent to. PHP: `MulticastSendReport::count()`.
+    #[must_use]
+    pub fn count(&self) -> usize {
+        self.items.len()
+    }
+
+    /// Every report, in the order of the targets. PHP: `MulticastSendReport::getItems()`.
+    #[must_use]
+    pub fn items(&self) -> &[SendReport] {
+        &self.items
+    }
+
+    /// The reports of the messages FCM took. PHP: `MulticastSendReport::successes()`.
+    pub fn successes(&self) -> impl Iterator<Item = &SendReport> {
+        self.items.iter().filter(|item| item.is_success())
+    }
+
+    /// The reports of the messages FCM refused or never got. PHP: `MulticastSendReport::failures()`.
+    pub fn failures(&self) -> impl Iterator<Item = &SendReport> {
+        self.items.iter().filter(|item| item.is_failure())
+    }
+
+    /// Whether any message was refused or never got there. PHP: `MulticastSendReport::hasFailures()`.
+    #[must_use]
+    pub fn has_failures(&self) -> bool {
+        self.items.iter().any(SendReport::is_failure)
+    }
+
+    /// The device tokens FCM took a message for. PHP: `MulticastSendReport::validTokens()`.
+    #[must_use]
+    pub fn valid_tokens(&self) -> Vec<&str> {
+        self.successes()
+            .filter(|item| item.target.kind == TargetKind::Token)
+            .map(|item| item.target.value.as_str())
+            .collect()
+    }
+
+    /// The tokens that are not known to the project or belong to another one. PHP:
+    /// `MulticastSendReport::unknownTokens()`.
+    #[must_use]
+    pub fn unknown_tokens(&self) -> Vec<&str> {
+        self.tokens_of(SendReport::was_sent_to_unknown_token)
+    }
+
+    /// The tokens FCM called invalid. PHP: `MulticastSendReport::invalidTokens()`.
+    #[must_use]
+    pub fn invalid_tokens(&self) -> Vec<&str> {
+        self.tokens_of(SendReport::target_was_invalid)
+    }
+
+    fn tokens_of(&self, keeps: fn(&SendReport) -> bool) -> Vec<&str> {
+        self.items
+            .iter()
+            .filter(|item| keeps(item))
+            .map(|item| item.target.value.as_str())
+            .collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::{MulticastSendReport, SendError, SendErrorKind, SendReport};
+
+    #[test]
+    fn invalid_token_is_what_the_expression_matches() {
+        let invalid = |message: &str| {
+            assert!(
+                SendError::new(SendErrorKind::InvalidMessage, message).is_invalid_token(),
+                "{message:?}"
+            );
+        };
+        let other = |message: &str| {
+            assert!(
+                !SendError::new(SendErrorKind::InvalidMessage, message).is_invalid_token(),
+                "{message:?}"
+            );
+        };
+
+        invalid("The registration token is not a valid FCM registration token.");
+        invalid("Invalid token");
+        invalid("INVALID TOKEN");
+        invalid("not  valid token");
+        invalid("one line\nis not a valid token\nanother");
+        other("Requested entity was not found.");
+        other("SenderId mismatch");
+        other("not a token");
+        other("token is not valid");
+        other("Unregistered");
+        other("");
+        // What is left of the sentence before it says enough.
+        other("The registration token is not a valid");
+        other("The registration token is not a valid FCM registration");
+        other("invalid");
+        other("invalidtoken");
+        invalid("invalid token");
+    }
+
+    #[test]
+    fn a_report_sorts_its_tokens() {
+        let report = MulticastSendReport::from_items(vec![
+            SendReport::success("kept", json!({"name": "projects/p/messages/1"})),
+            SendReport::failure(
+                "gone",
+                SendError::new(SendErrorKind::NotFound, "Requested entity was not found."),
+            ),
+            SendReport::failure(
+                "other",
+                SendError::new(SendErrorKind::SenderIdMismatch, "SenderId mismatch"),
+            ),
+            SendReport::failure(
+                "broken",
+                SendError::new(
+                    SendErrorKind::InvalidMessage,
+                    "The registration token is not a valid token.",
+                ),
+            ),
+        ]);
+
+        assert_eq!(report.count(), 4);
+        assert!(report.has_failures());
+        assert_eq!(report.successes().count(), 1);
+        assert_eq!(report.failures().count(), 3);
+        assert_eq!(report.valid_tokens(), ["kept"]);
+        assert_eq!(report.unknown_tokens(), ["gone", "other"]);
+        assert_eq!(report.invalid_tokens(), ["broken"]);
+        assert!(report.items()[1].was_sent_to_unknown_token());
+        assert!(report.items()[3].target_was_invalid());
+        assert!(report.items()[3].message_was_invalid());
+        assert!(!report.items()[3].was_sent_to_unknown_token());
+    }
+}

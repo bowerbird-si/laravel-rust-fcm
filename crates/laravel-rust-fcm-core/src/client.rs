@@ -1,0 +1,783 @@
+//! The client: a message prepared the way PHP's pipeline prepares it, posted to FCM HTTP v1, and its reply
+//! read into a report.
+
+use std::sync::Arc;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use futures_util::future::join_all;
+use serde_json::{Map, Value};
+use url::{Host, Url};
+
+use crate::apns::{set_content_available, set_push_type};
+use crate::credentials::ServiceAccount;
+use crate::error::Error;
+use crate::message::FcmMessage;
+use crate::report::{MessageTarget, MulticastSendReport, SendError, SendErrorKind, SendReport, TargetKind};
+use crate::token::{TokenCache, assertion};
+use crate::transport::{HttpRequest, HttpResponse, Transport, TransportError};
+use crate::{CONCURRENT_REQUESTS, FCM_ENDPOINT, MAX_RESPONSE_BYTES, TOKEN_ENDPOINT, TOKENS_PER_REQUEST};
+
+/// The moment, in seconds since the Unix epoch. A client reads it through a function, so a test can freeze it.
+type Clock = Arc<dyn Fn() -> u64 + Send + Sync>;
+
+/// Where the client sends: FCM's API and the token endpoint.
+///
+/// Both default to Google's addresses. Another address must be `https`, or `http` on a loopback address
+/// written as an address, so a local server can stand in for Google in a test. The client posts a bearer
+/// token to each, so nowhere else is allowed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Endpoints {
+    fcm: String,
+    token: String,
+}
+
+impl Default for Endpoints {
+    fn default() -> Self {
+        Self {
+            fcm: FCM_ENDPOINT.into(),
+            token: TOKEN_ENDPOINT.into(),
+        }
+    }
+}
+
+impl Endpoints {
+    /// Google's addresses.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// The API every send is posted to: `{fcm}projects/{project}/messages:send`.
+    #[must_use]
+    pub fn fcm(&self) -> &str {
+        &self.fcm
+    }
+
+    /// Where the assertion is exchanged for an access token.
+    #[must_use]
+    pub fn token(&self) -> &str {
+        &self.token
+    }
+
+    /// FCM's API at another address, with or without its last `/`.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::InvalidEndpoint`] when the address is not one a bearer token may be posted to.
+    pub fn with_fcm(self, endpoint: impl AsRef<str>) -> Result<Self, Error> {
+        let mut fcm = check(endpoint.as_ref())?;
+        if !fcm.ends_with('/') {
+            fcm.push('/');
+        }
+
+        Ok(Self { fcm, ..self })
+    }
+
+    /// The token endpoint at another address.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::InvalidEndpoint`] when the address is not one an assertion may be posted to.
+    pub fn with_token(self, endpoint: impl AsRef<str>) -> Result<Self, Error> {
+        Ok(Self {
+            token: check(endpoint.as_ref())?,
+            ..self
+        })
+    }
+}
+
+/// `https` anywhere, or `http` on a loopback address written as an address. A name is not enough:
+/// `localhost` is resolved by the system, and a wrong resolution would send the secret somewhere else.
+fn check(endpoint: &str) -> Result<String, Error> {
+    let invalid = || Error::InvalidEndpoint(endpoint.to_owned());
+    let Ok(url) = Url::parse(endpoint) else {
+        return Err(invalid());
+    };
+    let loopback = url.scheme() == "http"
+        && match url.host() {
+            Some(Host::Domain(_)) | None => false,
+            Some(Host::Ipv4(ip)) => ip.is_loopback(),
+            Some(Host::Ipv6(ip)) => ip.is_loopback(),
+        };
+    // No user or password in the address, and nothing after the path: both would be sent along.
+    if url.host_str().is_none()
+        || !url.username().is_empty()
+        || url.password().is_some()
+        || url.query().is_some()
+        || url.fragment().is_some()
+    {
+        return Err(invalid());
+    }
+    if url.scheme() != "https" && !loopback {
+        return Err(invalid());
+    }
+
+    Ok(url.to_string())
+}
+
+/// Sends messages through FCM's HTTP v1 API for one service account. PHP: `Kreait\Firebase\Contract\Messaging`,
+/// with the access token `google/auth` fetches for it.
+///
+/// The client makes one request per target, whatever the number of tokens, as the PHP pipeline does: FCM
+/// HTTP v1 has no batch request. Each request carries the message as PHP prepares it, with the two APNs
+/// fields that make iOS show a notification or deliver data silently.
+///
+/// A failure FCM reports for one target stays in the report of that target, and never fails a
+/// [`send_multicast`](Self::send_multicast). An [`Error`] is for what went wrong before FCM could answer.
+pub struct Client<T> {
+    transport: T,
+    credentials: ServiceAccount,
+    endpoints: Endpoints,
+    clock: Clock,
+    token: TokenCache,
+}
+
+impl<T> Client<T> {
+    /// The client of this account, sending to Google.
+    #[must_use]
+    pub fn new(transport: T, credentials: ServiceAccount) -> Self {
+        Self::with_endpoints(transport, credentials, Endpoints::default())
+    }
+
+    /// The client of this account, sending to these endpoints.
+    #[must_use]
+    pub fn with_endpoints(transport: T, credentials: ServiceAccount, endpoints: Endpoints) -> Self {
+        Self {
+            transport,
+            credentials,
+            endpoints,
+            clock: Arc::new(|| {
+                SystemTime::now()
+                    .duration_since(UNIX_EPOCH)
+                    .map_or(0, |since| since.as_secs())
+            }),
+            token: TokenCache::new(),
+        }
+    }
+
+    /// FCM's API at another address, such as a local server's in a test. [`Endpoints::with_fcm`] says which
+    /// addresses are allowed.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::InvalidEndpoint`].
+    pub fn with_fcm_endpoint(self, endpoint: impl AsRef<str>) -> Result<Self, Error> {
+        Ok(Self {
+            endpoints: self.endpoints.with_fcm(endpoint)?,
+            ..self
+        })
+    }
+
+    /// The token endpoint at another address.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::InvalidEndpoint`].
+    pub fn with_token_endpoint(self, endpoint: impl AsRef<str>) -> Result<Self, Error> {
+        Ok(Self {
+            endpoints: self.endpoints.with_token(endpoint)?,
+            ..self
+        })
+    }
+
+    /// Reads the time from this function, in seconds since the Unix epoch. A test freezes the clock with it.
+    #[must_use]
+    pub fn with_clock(self, clock: impl Fn() -> u64 + Send + Sync + 'static) -> Self {
+        Self {
+            clock: Arc::new(clock),
+            ..self
+        }
+    }
+
+    /// The project the messages are sent from.
+    #[must_use]
+    pub fn project_id(&self) -> &str {
+        self.credentials.project_id()
+    }
+
+    fn now(&self) -> u64 {
+        (self.clock)()
+    }
+}
+
+impl<T> std::fmt::Debug for Client<T> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        // The token and the key are not shown.
+        f.debug_struct("Client")
+            .field("project", &self.project_id())
+            .field("endpoints", &self.endpoints)
+            .finish_non_exhaustive()
+    }
+}
+
+impl<T: Transport> Client<T> {
+    /// Sends the message to its target: the `token`, the `topic` or the `condition` it names. PHP:
+    /// `Messaging::send()`, which returns FCM's reply and throws the failure of the target.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::MissingTarget`] when the message names none of the three; what the message cannot be prepared
+    /// with, such as [`Error::ReservedDataKey`], before anything is sent; [`Error::Messaging`] when FCM
+    /// refused the message or never got it; [`Error::InvalidResponse`] when the reply could not be read.
+    pub async fn send(&self, message: &FcmMessage) -> Result<Value, Error> {
+        self.send_or_validate(message, false).await
+    }
+
+    /// Asks FCM whether it would take the message, without sending it. PHP: `Messaging::validate()`.
+    ///
+    /// # Errors
+    ///
+    /// What [`send`](Self::send) returns.
+    pub async fn validate(&self, message: &FcmMessage) -> Result<Value, Error> {
+        self.send_or_validate(message, true).await
+    }
+
+    /// Sends the message to every device token, one request per token, and reports on each in the order of
+    /// the tokens. The message's own `token`, `topic` and `condition` are left out of every request: the
+    /// token is the target. A token that is empty is left out. PHP: `Messaging::sendMulticast()`.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::NoRegistrationTokens`] when no token is left, and what a message cannot be prepared with,
+    /// before anything is sent.
+    pub async fn send_multicast<I, S>(
+        &self,
+        message: &FcmMessage,
+        tokens: I,
+    ) -> Result<MulticastSendReport, Error>
+    where
+        I: IntoIterator<Item = S>,
+        S: AsRef<str>,
+    {
+        let tokens: Vec<String> = tokens
+            .into_iter()
+            .map(|token| token.as_ref().to_owned())
+            .filter(|token| !token.is_empty())
+            .collect();
+        if tokens.is_empty() {
+            return Err(Error::NoRegistrationTokens);
+        }
+
+        // PHP sends the tokens in chunks of `TOKENS_PER_REQUEST`, and prepares every message of a chunk
+        // before it sends any of them.
+        let message = message.to_value()?;
+        let mut reports = Vec::with_capacity(tokens.len());
+        for round in tokens.chunks(TOKENS_PER_REQUEST) {
+            let requests = round
+                .iter()
+                .map(|token| {
+                    let mut payload = with_target(&message, token);
+                    processors(&mut payload)?;
+
+                    Ok((payload, MessageTarget::token(token)))
+                })
+                .collect::<Result<Vec<_>, Error>>()?;
+            reports.extend(self.deliver(&requests, false, self.now()).await?);
+        }
+
+        Ok(MulticastSendReport::from_items(reports))
+    }
+
+    /// Sends every message to its own target, one request each, and reports on each in the order of the
+    /// messages. A message with no target is sent as it stands, and FCM refuses it. PHP: `Messaging::sendAll()`.
+    ///
+    /// # Errors
+    ///
+    /// What a message cannot be prepared with, before anything is sent.
+    pub async fn send_all(&self, messages: &[FcmMessage]) -> Result<MulticastSendReport, Error> {
+        let requests = messages
+            .iter()
+            .map(|message| {
+                let payload = prepare(message)?;
+                let target = target_of(&payload);
+
+                Ok((payload, target))
+            })
+            .collect::<Result<Vec<_>, Error>>()?;
+        let reports = self.deliver(&requests, false, self.now()).await?;
+
+        Ok(MulticastSendReport::from_items(reports))
+    }
+
+    /// The access token every request carries, fetched once and reused until it is about to expire.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::TokenRequest`] when the token endpoint refused, [`Error::InvalidResponse`] when its reply
+    /// could not be read, and [`Error::Messaging`] when it could not be reached.
+    pub async fn access_token(&self) -> Result<String, Error> {
+        if let Some(token) = self.token.get(self.now()) {
+            return Ok(token.to_string());
+        }
+
+        let reply = self
+            .transport
+            .send(self.token_request()?)
+            .await
+            .map_err(|error| Error::Messaging(SendError::connection(unreachable(&error))))?;
+        let (token, expires_in) = read_token(reply.status, &reply.body)?;
+        self.token
+            .set(token.clone(), self.now().saturating_add(expires_in));
+
+        Ok(token)
+    }
+
+    async fn send_or_validate(&self, message: &FcmMessage, validate_only: bool) -> Result<Value, Error> {
+        let payload = prepare(message)?;
+        let target = target_of(&payload);
+        if target.kind() == TargetKind::Unknown {
+            return Err(Error::MissingTarget);
+        }
+        let now = self.now();
+        let reports = self.deliver(&[(payload, target)], validate_only, now).await?;
+
+        let Some(report) = reports.into_iter().next() else {
+            return Err(Error::InvalidResponse("FCM", "no report was made"));
+        };
+        match report.into_parts() {
+            (_, _, Some(error)) => Err(Error::Messaging(error)),
+            (_, result, None) => Ok(result.unwrap_or_else(|| Value::Object(Map::new()))),
+        }
+    }
+
+    /// Posts the requests, [`CONCURRENT_REQUESTS`] at a time, and reads each reply into its report.
+    ///
+    /// A reply that cannot be read fails the whole send, as the exception PHP throws for it does.
+    async fn deliver(
+        &self,
+        requests: &[(Value, MessageTarget)],
+        validate_only: bool,
+        now: u64,
+    ) -> Result<Vec<SendReport>, Error> {
+        let mut reports = Vec::with_capacity(requests.len());
+        for batch in requests.chunks(CONCURRENT_REQUESTS) {
+            let token = match self.access_token().await {
+                Ok(token) => token,
+                Err(error) => {
+                    // No token means no request. Every target left fails the way PHP's reports do when its
+                    // middleware could not fetch a token: with an authentication error.
+                    let failure = SendError::new(
+                        SendErrorKind::AuthenticationError,
+                        format!("Unable to fetch an access token: {error}"),
+                    );
+                    reports.extend(
+                        requests[reports.len()..]
+                            .iter()
+                            .map(|(_, target)| SendReport::failure(target.clone(), failure.clone())),
+                    );
+                    break;
+                }
+            };
+            let sent = self.post(batch, &token, validate_only).await?;
+            for ((_, target), reply) in batch.iter().zip(sent) {
+                reports.push(settle(target.clone(), reply, now)?);
+            }
+        }
+
+        Ok(reports)
+    }
+
+    async fn post(
+        &self,
+        batch: &[(Value, MessageTarget)],
+        token: &str,
+        validate_only: bool,
+    ) -> Result<Vec<Result<HttpResponse, TransportError>>, Error> {
+        let requests = batch
+            .iter()
+            .map(|(payload, _)| self.request(token, payload, validate_only))
+            .collect::<Result<Vec<_>, Error>>()?;
+
+        Ok(join_all(requests.into_iter().map(|request| self.transport.send(request))).await)
+    }
+
+    /// The request PHP's `RequestFactory::createRequest()` makes. The project id was checked when the
+    /// credentials were read, so the URL is built from it as it stands.
+    fn request(&self, token: &str, payload: &Value, validate_only: bool) -> Result<HttpRequest, Error> {
+        let mut body = Map::new();
+        body.insert("message".into(), payload.clone());
+        if validate_only {
+            body.insert("validate_only".into(), Value::Bool(true));
+        }
+        let body = serde_json::to_vec(&Value::Object(body)).map_err(|_| Error::NotWritable)?;
+        let url = format!(
+            "{}projects/{}/messages:send",
+            self.endpoints.fcm(),
+            self.project_id()
+        );
+
+        Ok(HttpRequest::post(url, "application/json; charset=UTF-8", body)
+            .header("accept", "application/json, text/plain;q=0.9")
+            .bearer(token))
+    }
+
+    /// The request `google/auth` makes for a token.
+    fn token_request(&self) -> Result<HttpRequest, Error> {
+        let assertion = assertion(&self.credentials, self.endpoints.token(), self.now())?;
+        let body = format!(
+            "grant_type={}&assertion={}",
+            form_encode("urn:ietf:params:oauth:grant-type:jwt-bearer"),
+            form_encode(&assertion)
+        );
+
+        Ok(HttpRequest::post(
+            self.endpoints.token().to_owned(),
+            "application/x-www-form-urlencoded",
+            body.into_bytes(),
+        )
+        .header("cache-control", "no-store"))
+    }
+}
+
+/// The message as FCM receives it: [`FcmMessage::to_value`], then the two APNs changes of the PHP pipeline.
+/// PHP: `Messaging::makeMessage()`.
+fn prepare(message: &FcmMessage) -> Result<Value, Error> {
+    let mut payload = message.to_value()?;
+    processors(&mut payload)?;
+
+    Ok(payload)
+}
+
+/// PHP: `SetApnsPushTypeIfNeeded`, then `SetApnsContentAvailableIfNeeded`.
+fn processors(payload: &mut Value) -> Result<(), Error> {
+    if let Value::Object(fields) = payload {
+        set_push_type(fields)?;
+        set_content_available(fields)?;
+    }
+
+    Ok(())
+}
+
+/// The message with every target left out and this token as the only one, at the end. PHP:
+/// `Messaging::withChangedTarget()`.
+fn with_target(message: &Value, token: &str) -> Value {
+    let empty = Map::new();
+    // The other keys stay where they are, as they do for PHP's `unset()`.
+    let mut fields: Map<String, Value> = message
+        .as_object()
+        .unwrap_or(&empty)
+        .iter()
+        .filter(|(name, _)| !matches!(name.as_str(), "condition" | "token" | "topic"))
+        .map(|(name, value)| (name.clone(), value.clone()))
+        .collect();
+    fields.insert("token".into(), Value::String(token.into()));
+
+    Value::Object(fields)
+}
+
+/// Where a prepared message goes: its `condition`, else its `token`, else its `topic`, else nowhere. PHP:
+/// `Messaging::getTarget()`.
+fn target_of(payload: &Value) -> MessageTarget {
+    let named = |name: &str, kind| match payload.get(name) {
+        Some(Value::String(text)) if !text.is_empty() => Some(MessageTarget::new(kind, text.clone())),
+        _ => None,
+    };
+
+    named("condition", TargetKind::Condition)
+        .or_else(|| named("token", TargetKind::Token))
+        .or_else(|| named("topic", TargetKind::Topic))
+        .unwrap_or_else(|| MessageTarget::new(TargetKind::Unknown, "unknown"))
+}
+
+/// One reply into its report. PHP: the `fulfilled` and `rejected` handlers of `Messaging::sendAll()`, and
+/// `MessagingApiExceptionConverter::convertResponse()`.
+fn settle(
+    target: MessageTarget,
+    reply: Result<HttpResponse, TransportError>,
+    now: u64,
+) -> Result<SendReport, Error> {
+    let reply = match reply {
+        Ok(reply) => reply,
+        Err(error) => {
+            return Ok(SendReport::failure(
+                target,
+                SendError::connection(unreachable(&error)),
+            ));
+        }
+    };
+    if reply.status >= 400 {
+        return Ok(SendReport::failure(target, fcm_error(reply.status, &reply, now)));
+    }
+    if reply.body.len() > MAX_RESPONSE_BYTES {
+        return Err(Error::InvalidResponse("FCM", "the reply is longer than 64 KiB"));
+    }
+
+    // PHP takes a list for an object, as it does not tell the two apart, and anything else is a `TypeError`
+    // that escapes the channel.
+    match serde_json::from_slice::<Value>(&reply.body) {
+        Ok(value @ (Value::Object(_) | Value::Array(_))) => Ok(SendReport::success(target, value)),
+        _ => Err(Error::InvalidResponse("FCM", "the reply is not a JSON object")),
+    }
+}
+
+/// The failure FCM reported, by the status it answered with. PHP:
+/// `MessagingApiExceptionConverter::convertResponse()`.
+fn fcm_error(status: u16, reply: &HttpResponse, now: u64) -> SendError {
+    let json = serde_json::from_slice::<Value>(&reply.body).ok();
+    // The reason: `error.message` when it is a string, else `error` when it is one, else the whole body.
+    let message = match json.as_ref().and_then(Value::as_object) {
+        Some(object) => match object.get("error") {
+            Some(Value::String(error)) => error.clone(),
+            Some(Value::Object(error)) => match error.get("message") {
+                Some(Value::String(message)) => message.clone(),
+                _ => String::from_utf8_lossy(&reply.body).into_owned(),
+            },
+            _ => String::from_utf8_lossy(&reply.body).into_owned(),
+        },
+        None => String::from_utf8_lossy(&reply.body).into_owned(),
+    };
+    let errors = json.unwrap_or_else(|| Value::Array(Vec::new()));
+    let retry_after = || retry_after(reply.header("retry-after"), now);
+    let temporary = "The server encountered a temporary error and could not complete your request.";
+
+    let (kind, message, retry_after) = match status {
+        400 => (SendErrorKind::InvalidMessage, message, None),
+        401 => (SendErrorKind::AuthenticationError, message, None),
+        403 if sender_id_mismatch(&errors, &message) => (SendErrorKind::SenderIdMismatch, message, None),
+        403 => (SendErrorKind::AuthenticationError, message, None),
+        404 => (SendErrorKind::NotFound, message, None),
+        429 => (SendErrorKind::QuotaExceeded, message, retry_after()),
+        500 => (SendErrorKind::ServerError, message, None),
+        // An HTML page from a gateway says nothing; PHP puts its own sentence in the message, and asks to
+        // wait thirty seconds when the page does not say how long.
+        502 if !is_json(reply) => (
+            SendErrorKind::ServerUnavailable,
+            temporary.to_owned(),
+            retry_after().or_else(|| Some(Duration::from_secs(30))),
+        ),
+        502 | 503 => (SendErrorKind::ServerUnavailable, message, retry_after()),
+        _ => (SendErrorKind::MessagingError, message, None),
+    };
+
+    SendError::new(kind, message)
+        .with_errors(errors)
+        .with_retry_after(retry_after)
+}
+
+/// PHP: `MessagingApiExceptionConverter::isSenderIdMismatch()`.
+fn sender_id_mismatch(errors: &Value, message: &str) -> bool {
+    let in_details = errors.pointer("/error/details").is_some_and(|details| {
+        details.as_array().is_some_and(|details| {
+            details
+                .iter()
+                .any(|detail| detail.get("errorCode").and_then(Value::as_str) == Some("SENDER_ID_MISMATCH"))
+        })
+    });
+
+    in_details || message.to_lowercase() == "senderid mismatch"
+}
+
+fn is_json(reply: &HttpResponse) -> bool {
+    reply
+        .header("content-type")
+        .is_some_and(|value| value.to_ascii_lowercase().contains("json"))
+}
+
+/// `Retry-After`, counted from `now`: a number of seconds, or an HTTP date. PHP:
+/// `MessagingApiExceptionConverter::getRetryAfter()`, which throws a value it cannot read away.
+fn retry_after(value: Option<&str>, now: u64) -> Option<Duration> {
+    let value = value?;
+    if let Ok(seconds) = value.trim().parse::<f64>()
+        && seconds.is_finite()
+        && seconds >= 0.0
+    {
+        return Some(Duration::from_secs_f64(seconds));
+    }
+
+    http_date(value).map(|then| Duration::from_secs(then.saturating_sub(now)))
+}
+
+/// An HTTP date in the form RFC 9110 asks for, `Thu, 01 Jan 2026 00:02:00 GMT`, as seconds since the epoch.
+fn http_date(value: &str) -> Option<u64> {
+    let mut parts = value.split_whitespace();
+    let day_name = parts.next()?;
+    let day: i64 = parts.next()?.parse().ok()?;
+    let month = match parts.next()?.to_ascii_lowercase().as_str() {
+        "jan" => 1,
+        "feb" => 2,
+        "mar" => 3,
+        "apr" => 4,
+        "may" => 5,
+        "jun" => 6,
+        "jul" => 7,
+        "aug" => 8,
+        "sep" => 9,
+        "oct" => 10,
+        "nov" => 11,
+        "dec" => 12,
+        _ => return None,
+    };
+    let year: i64 = parts.next()?.parse().ok()?;
+    let mut time = parts.next()?.split(':');
+    let hour: i64 = time.next()?.parse().ok()?;
+    let minute: i64 = time.next()?.parse().ok()?;
+    let second: i64 = time.next()?.parse().ok()?;
+    if time.next().is_some() || !day_name.ends_with(',') || !parts.next()?.eq_ignore_ascii_case("gmt") {
+        return None;
+    }
+    let days = days_from_civil(year, month, u32::try_from(day).ok()?);
+
+    u64::try_from(days * 86_400 + hour * 3_600 + minute * 60 + second).ok()
+}
+
+/// The days from the Unix epoch to a date: Howard Hinnant's `days_from_civil`.
+fn days_from_civil(year: i64, month: u32, day: u32) -> i64 {
+    let year = if month <= 2 { year - 1 } else { year };
+    let era = year.div_euclid(400);
+    let year_of_era = year - era * 400;
+    let month = i64::from(if month > 2 { month - 3 } else { month + 9 });
+    let day_of_year = (153 * month + 2) / 5 + i64::from(day) - 1;
+    let day_of_era = year_of_era * 365 + year_of_era / 4 - year_of_era / 100 + day_of_year;
+
+    era * 146_097 + day_of_era - 719_468
+}
+
+/// The token endpoint's reply: the access token, and how many seconds it lives.
+fn read_token(status: u16, body: &[u8]) -> Result<(String, u64), Error> {
+    let json = serde_json::from_slice::<Value>(body).ok();
+    let invalid = |what: &'static str| Error::InvalidResponse("the token endpoint", what);
+    if status != 200 {
+        let (error, description) = match json.as_ref().and_then(Value::as_object) {
+            Some(object) => (
+                text_of(object, "error").unwrap_or("an error").to_owned(),
+                text_of(object, "error_description").map_or_else(String::new, |description| {
+                    // The endpoint's words, and no more than a line of them.
+                    format!(" ({})", description.chars().take(300).collect::<String>())
+                }),
+            ),
+            None => (format!("HTTP {status}"), String::new()),
+        };
+
+        return Err(Error::TokenRequest {
+            status,
+            error,
+            description,
+        });
+    }
+    let Some(object) = json.as_ref().and_then(Value::as_object) else {
+        return Err(invalid("the reply is not a JSON object"));
+    };
+    let Some(access_token) = text_of(object, "access_token").filter(|token| !token.is_empty()) else {
+        return Err(invalid("the reply has no access token"));
+    };
+    let Some(expires_in) = object.get("expires_in").and_then(Value::as_u64) else {
+        return Err(invalid("the reply has no expiry"));
+    };
+
+    Ok((access_token.to_owned(), expires_in))
+}
+
+fn text_of<'a>(object: &'a Map<String, Value>, name: &str) -> Option<&'a str> {
+    object.get(name).and_then(Value::as_str)
+}
+
+/// `application/x-www-form-urlencoded`: every byte but the unreserved characters of RFC 3986 is
+/// percent-encoded.
+fn form_encode(value: &str) -> String {
+    let mut encoded = String::with_capacity(value.len());
+    for byte in value.bytes() {
+        if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.' | b'~') {
+            encoded.push(char::from(byte));
+        } else {
+            use std::fmt::Write as _;
+
+            let _ = write!(encoded, "%{byte:02X}");
+        }
+    }
+
+    encoded
+}
+
+/// What to say of a request that never got a reply. PHP prefixes the transport's message the same way.
+fn unreachable(error: &TransportError) -> String {
+    format!("Unable to connect to the API: {error}")
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::{check, days_from_civil, http_date, retry_after, target_of};
+
+    #[test]
+    fn an_endpoint_is_https_or_http_on_loopback() {
+        for good in [
+            "https://fcm.googleapis.com/v1/",
+            "https://example.com",
+            "http://127.0.0.1:8080/v1",
+            "http://[::1]:8080/token",
+            "http://127.0.0.2/x",
+        ] {
+            assert!(check(good).is_ok(), "{good}");
+        }
+        for bad in [
+            "",
+            "http://example.com/v1",
+            "http://localhost:8080/v1",
+            "http://192.168.1.2/v1",
+            "ftp://127.0.0.1/x",
+            "fcm.googleapis.com/v1/",
+            "https://example.com/v1?x=1",
+            "https://example.com/v1#x",
+            "https://user:pw@example.com/v1",
+        ] {
+            assert!(check(bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn retry_after_is_seconds_or_a_date() {
+        let now = 1_767_225_600;
+        assert_eq!(
+            retry_after(Some("30"), now),
+            Some(std::time::Duration::from_secs(30))
+        );
+        assert_eq!(
+            retry_after(Some(" 45 "), now),
+            Some(std::time::Duration::from_secs(45))
+        );
+        assert_eq!(
+            retry_after(Some("Thu, 01 Jan 2026 00:02:00 GMT"), now),
+            Some(std::time::Duration::from_secs(120))
+        );
+        assert_eq!(
+            retry_after(Some("Wed, 31 Dec 2025 23:59:00 GMT"), now),
+            Some(std::time::Duration::ZERO)
+        );
+        for none in [
+            "soon",
+            "-5",
+            "",
+            "nan",
+            "Thu, 01 Jan 2026 00:02:00 CET",
+            "Thu, 01 Jan 2026",
+        ] {
+            assert_eq!(retry_after(Some(none), now), None, "{none}");
+        }
+        assert_eq!(retry_after(None, now), None);
+    }
+
+    #[test]
+    fn the_days_match_the_calendar() {
+        assert_eq!(days_from_civil(1970, 1, 1), 0);
+        assert_eq!(days_from_civil(2026, 1, 1), 20_454);
+        assert_eq!(days_from_civil(2000, 3, 1), 11_017);
+        assert_eq!(http_date("Sun, 06 Nov 1994 08:49:37 GMT"), Some(784_111_777));
+    }
+
+    #[test]
+    fn the_target_is_the_condition_then_the_token_then_the_topic() {
+        let all = json!({"condition": "'a' in topics", "token": "t", "topic": "p"});
+        assert_eq!(target_of(&all).kind(), super::TargetKind::Condition);
+        assert_eq!(
+            target_of(&json!({"token": "t", "topic": "p"})).kind(),
+            super::TargetKind::Token
+        );
+        assert_eq!(target_of(&json!({"topic": "p"})).kind(), super::TargetKind::Topic);
+        assert_eq!(
+            target_of(&json!({"topic": ""})).kind(),
+            super::TargetKind::Unknown
+        );
+        assert_eq!(target_of(&json!({"token": 5})).kind(), super::TargetKind::Unknown);
+    }
+}
