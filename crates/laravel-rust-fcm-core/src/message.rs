@@ -185,8 +185,8 @@ impl FcmMessage {
 
     /// Empties a field. PHP's `name()`, `token()`, `topic()`, `condition()`, `android()` and `ios()`
     /// take `null` for that; the setters here take a value. The other fields are the port's own way of
-    /// emptying them: PHP's `notification()`, `data()` and `custom()` throw on `null`, and empty the
-    /// field with `[]` only for the last two.
+    /// emptying them: PHP's `notification()` and `data()` refuse `null` when they are called, and
+    /// `custom(null)` when the message is written. The last two are emptied with `[]` in PHP.
     #[must_use]
     pub fn clear(mut self, field: MessageField) -> Self {
         match field {
