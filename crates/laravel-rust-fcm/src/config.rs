@@ -23,7 +23,8 @@ const TOKEN_VARIABLE: &str = "FCM_TOKEN_ENDPOINT";
 /// A service-account key: the file Google gave, or its JSON. PHP: `FIREBASE_CREDENTIALS`, which
 /// `kreait/laravel-firebase` reads as a path or as the JSON itself.
 ///
-/// The key is a secret. [`Debug`](fmt::Debug) shows a path, and never the JSON.
+/// The key is a secret, and so is what was given where a path belongs: it may be a key put in the
+/// wrong setting. [`Debug`](fmt::Debug) shows whether a file or the JSON is given, and never what.
 #[derive(Clone, Default)]
 #[non_exhaustive]
 pub enum Credentials {
@@ -40,7 +41,7 @@ impl fmt::Debug for Credentials {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Missing => f.write_str("Credentials::Missing"),
-            Self::File(path) => write!(f, "Credentials::File({})", path.display()),
+            Self::File(_) => f.write_str("Credentials::File([not shown])"),
             Self::Json(_) => f.write_str("Credentials::Json([not shown])"),
         }
     }
@@ -363,6 +364,29 @@ mod tests {
         assert!(!shown.contains("MIIB"), "{shown}");
         assert!(!shown.contains("CwIDAQAB"), "{shown}");
         assert!(!shown.contains("BEGIN PRIVATE KEY"), "{shown}");
+    }
+
+    #[test]
+    fn what_is_given_where_a_path_belongs_is_not_shown_either() {
+        let mut config = config();
+        config.credentials = Credentials::file("SYNTHETIC-NOT-A-PATH-KEY");
+        let sender = Sender {
+            name: "europe".to_owned(),
+            credentials: Credentials::file("SYNTHETIC-SENDER-NOT-A-PATH"),
+        };
+
+        assert_eq!(
+            format!("{:?}", config.credentials),
+            "Credentials::File([not shown])"
+        );
+        assert!(
+            format!("{sender:?}").contains("Credentials::File([not shown])"),
+            "{sender:?}"
+        );
+        config.senders = vec![sender];
+        let shown = format!("{config:?}");
+        assert!(shown.contains("Credentials::File([not shown])"), "{shown}");
+        assert!(!shown.contains("SYNTHETIC-NOT"), "{shown}");
     }
 
     #[test]
