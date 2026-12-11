@@ -53,11 +53,11 @@ pub enum Error {
     InvalidCredentials(&'static str),
     /// The file with the credentials could not be read. PHP:
     /// `Google\Auth\Credentials\ServiceAccountCredentials`, which fails on a file that does not exist.
-    #[error("the credentials file at {path} could not be read")]
-    CredentialsFile {
-        /// The path that was given.
-        path: String,
-    },
+    ///
+    /// The path is not in the message: what a caller gave where a path belongs may be something else,
+    /// such as a key put in the wrong setting.
+    #[error("the credentials file could not be read")]
+    CredentialsFile,
     /// The token endpoint did not give an access token.
     #[error("the token endpoint answered {status}: {error}{description}")]
     TokenRequest {

@@ -95,12 +95,10 @@ impl ServiceAccount {
     /// # Errors
     ///
     /// [`Error::CredentialsFile`] when the file cannot be read, then what [`from_json`](Self::from_json)
-    /// returns.
+    /// returns. Neither names the path.
     pub fn from_file(path: impl AsRef<Path>) -> Result<Self, Error> {
-        let path = path.as_ref();
-        let json = std::fs::read_to_string(path).map_err(|_| Error::CredentialsFile {
-            path: path.display().to_string(),
-        })?;
+        // The path is not in the error: what was given where a path belongs may be something else.
+        let json = std::fs::read_to_string(path).map_err(|_| Error::CredentialsFile)?;
 
         Self::from_json(&json)
     }

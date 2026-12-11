@@ -122,6 +122,25 @@ async fn the_key_is_never_shown() {
         .await;
 }
 
+/// A sender's key file that cannot be read is not repeated in the error: what was given where a path
+/// belongs may be a key.
+#[tokio::test]
+async fn a_key_that_cannot_be_read_is_not_repeated() {
+    let application = app_without_server(&[("FCM_SENDERS", "europe=SYNTHETIC-NOT-A-PATH-KEY")]);
+    application
+        .scope(async || {
+            let fcm = (*laravel::resolve::<Fcm>().await.expect("the service")).clone();
+            let error = match fcm.client(Some("europe")) {
+                Err(error) => error.to_string(),
+                Ok(_) => panic!("the sender cannot be made"),
+            };
+
+            assert_eq!(error, "the credentials file could not be read");
+            assert!(!format!("{fcm:?}").contains("SYNTHETIC-NOT"), "{fcm:?}");
+        })
+        .await;
+}
+
 /// A key given as a file is read from the file: the one way most applications give it.
 #[tokio::test]
 async fn a_key_given_as_a_file_is_read_from_the_file() {
