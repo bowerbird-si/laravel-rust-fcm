@@ -916,7 +916,13 @@ fn read_token(status: u16, body: &[u8], secrets: &[&str]) -> Result<(String, u64
             }
         }
         text.chars()
-            .map(|character| if character.is_control() { ' ' } else { character })
+            .map(|character| {
+                if character.is_control() || matches!(character, '\u{2028}' | '\u{2029}') {
+                    ' '
+                } else {
+                    character
+                }
+            })
             .take(300)
             .collect::<String>()
     };

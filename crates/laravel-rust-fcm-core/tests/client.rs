@@ -881,6 +881,27 @@ fn a_refused_token_is_read_from_a_typed_reason_within_the_cap() {
     assert!(!refuses_token(&HttpResponse::new(403, typed)));
 }
 
+#[tokio::test]
+async fn a_token_endpoint_that_separates_lines_gets_one_line() {
+    let script = Arc::new(Script::default());
+    *script.token.lock().expect("the record is not poisoned") = Some(Reply::Response(HttpResponse::new(
+        400,
+        "{\"error\":\"invalid\\u2028grant\",\"error_description\":\"two\\u2029lines\"}",
+    )));
+    let client = frozen_client(&script, Arc::new(Mutex::new(1_000_000)));
+
+    let error = client.access_token().await.expect_err("refused");
+
+    assert_eq!(
+        error,
+        Error::TokenRequest {
+            status: 400,
+            error: "invalid grant".to_owned(),
+            description: " (two lines)".to_owned(),
+        }
+    );
+}
+
 /// A transport that gives one token, always, and lets the script answer FCM.
 #[derive(Clone)]
 struct Bearing(&'static str, Arc<Script>);
