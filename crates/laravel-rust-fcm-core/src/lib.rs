@@ -83,8 +83,9 @@ pub const TOKEN_LIFETIME: Duration = Duration::from_secs(3600);
 /// The most tokens one notification is split into rounds of. PHP: `FcmChannel::TOKENS_PER_REQUEST`.
 pub const TOKENS_PER_REQUEST: usize = 500;
 
-/// How many requests are in flight at once when a message goes to many tokens. PHP puts every request on the
-/// wire at once; sixteen sends the 500 tokens of a round in a few seconds, without opening 500 connections.
+/// How many requests are in flight at once when a message goes to many tokens. PHP hands the requests
+/// of a round to Guzzle's pool, 25 in flight at once by default; sixteen sends the 500 tokens of a
+/// round in a few seconds, without opening 500 connections.
 pub const CONCURRENT_REQUESTS: usize = 16;
 
 /// How long before its `exp` an assertion says it was issued. PHP: `Google\Auth\OAuth2::DEFAULT_SKEW_SECONDS`.
