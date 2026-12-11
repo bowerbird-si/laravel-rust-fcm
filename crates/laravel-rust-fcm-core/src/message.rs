@@ -289,6 +289,23 @@ mod tests {
     }
 
     #[test]
+    fn a_typed_option_goes_through_to_value() {
+        #[derive(serde::Serialize)]
+        struct AndroidPriority {
+            priority: &'static str,
+        }
+
+        let message = FcmMessage::new()
+            .token("a-device-token")
+            .android(serde_json::to_value(AndroidPriority { priority: "high" }).expect("a value"));
+
+        assert_eq!(
+            message.to_value().expect("a valid message"),
+            json!({"token": "a-device-token", "android": {"priority": "high"}})
+        );
+    }
+
+    #[test]
     fn a_stored_message_reads_back() {
         let message = FcmMessage::new()
             .token("token")

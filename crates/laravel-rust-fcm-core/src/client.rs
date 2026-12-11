@@ -540,16 +540,50 @@ fn settle(
         }
     };
     if reply.status >= 400 {
-        return Ok(SendReport::failure(target, fcm_error(reply.status, &reply, now)));
+        return Ok(SendReport::failure(
+            target,
+            SendError::from_reply(reply.status, &reply, now),
+        ));
     }
-    if reply.body.len() > MAX_RESPONSE_BYTES {
+
+    Ok(SendReport::success(
+        target,
+        read_reply(reply.status, &reply.body)?,
+    ))
+}
+
+impl SendError {
+    /// The failure FCM reported in a reply, by the status it answered with and what the reply says.
+    /// PHP: `MessagingApiExceptionConverter::convertResponse()`.
+    ///
+    /// `now` is the moment the reply arrived, in seconds since the Unix epoch: it is where a
+    /// `Retry-After` date counts from. A client that carries its own requests reads FCM's failures
+    /// with this, and a send's reply with [`read_reply`].
+    #[must_use]
+    pub fn from_reply(status: u16, reply: &HttpResponse, now: u64) -> Self {
+        fcm_error(status, reply, now)
+    }
+}
+
+/// Reads the reply to a send FCM took: a status under `400` and a body that is one JSON object, or
+/// a list, as PHP takes one for the other. PHP: the `fulfilled` handler of `Messaging::sendAll()`.
+///
+/// A failure is not read here: [`SendError::from_reply`] reads it.
+///
+/// # Errors
+///
+/// [`Error::InvalidResponse`] when the status is a failure's, the reply is longer than
+/// [`MAX_RESPONSE_BYTES`], or the body is not one JSON object.
+pub fn read_reply(status: u16, body: &[u8]) -> Result<Value, Error> {
+    if status >= 400 {
+        return Err(Error::InvalidResponse("FCM", "the reply is a failure"));
+    }
+    if body.len() > MAX_RESPONSE_BYTES {
         return Err(Error::InvalidResponse("FCM", "the reply is longer than 64 KiB"));
     }
 
-    // PHP takes a list for an object, as it does not tell the two apart, and anything else is a `TypeError`
-    // that escapes the channel.
-    match serde_json::from_slice::<Value>(&reply.body) {
-        Ok(value @ (Value::Object(_) | Value::Array(_))) => Ok(SendReport::success(target, value)),
+    match serde_json::from_slice::<Value>(body) {
+        Ok(value @ (Value::Object(_) | Value::Array(_))) => Ok(value),
         _ => Err(Error::InvalidResponse("FCM", "the reply is not a JSON object")),
     }
 }
@@ -621,11 +655,12 @@ fn is_json(reply: &HttpResponse) -> bool {
 /// `MessagingApiExceptionConverter::getRetryAfter()`, which throws a value it cannot read away.
 fn retry_after(value: Option<&str>, now: u64) -> Option<Duration> {
     let value = value?;
+    // A number too large for a `Duration` is not a wait anyone meant.
     if let Ok(seconds) = value.trim().parse::<f64>()
         && seconds.is_finite()
         && seconds >= 0.0
     {
-        return Some(Duration::from_secs_f64(seconds));
+        return Duration::try_from_secs_f64(seconds).ok();
     }
 
     http_date(value).map(|then| Duration::from_secs(then.saturating_sub(now)))
@@ -653,15 +688,25 @@ fn http_date(value: &str) -> Option<u64> {
     };
     let year: i64 = parts.next()?.parse().ok()?;
     let mut time = parts.next()?.split(':');
-    let hour: i64 = time.next()?.parse().ok()?;
-    let minute: i64 = time.next()?.parse().ok()?;
-    let second: i64 = time.next()?.parse().ok()?;
+    let hour: u64 = time.next()?.parse().ok()?;
+    let minute: u64 = time.next()?.parse().ok()?;
+    let second: u64 = time.next()?.parse().ok()?;
     if time.next().is_some() || !day_name.ends_with(',') || !parts.next()?.eq_ignore_ascii_case("gmt") {
         return None;
     }
-    let days = days_from_civil(year, month, u32::try_from(day).ok()?);
+    // Outside these the arithmetic below could overflow, and no HTTP date says so.
+    if !(1_970..=9_999).contains(&year) || !(1..=31).contains(&day) {
+        return None;
+    }
 
-    u64::try_from(days * 86_400 + hour * 3_600 + minute * 60 + second).ok()
+    let seconds = u64::try_from(days_from_civil(year, month, u32::try_from(day).ok()?))
+        .ok()?
+        .checked_mul(86_400)?
+        .checked_add(hour.checked_mul(3_600)?)?
+        .checked_add(minute.checked_mul(60)?)?
+        .checked_add(second)?;
+
+    Some(seconds)
 }
 
 /// The days from the Unix epoch to a date: Howard Hinnant's `days_from_civil`.
@@ -674,6 +719,18 @@ fn days_from_civil(year: i64, month: u32, day: u32) -> i64 {
     let day_of_era = year_of_era * 365 + year_of_era / 4 - year_of_era / 100 + day_of_year;
 
     era * 146_097 + day_of_era - 719_468
+}
+
+/// Reads the token endpoint's reply: the access token, and how many seconds it lives.
+///
+/// A client that carries its own requests reads the reply with this.
+///
+/// # Errors
+///
+/// [`Error::TokenRequest`] when the endpoint refused, and [`Error::InvalidResponse`] when its reply
+/// could not be read.
+pub fn read_token_reply(status: u16, body: &[u8]) -> Result<(String, u64), Error> {
+    read_token(status, body)
 }
 
 /// The token endpoint's reply: the access token, and how many seconds it lives.
@@ -741,6 +798,10 @@ fn unreachable(error: &TransportError) -> String {
 mod tests {
     use serde_json::json;
 
+    use std::time::Duration;
+
+    use crate::{Error, MAX_RESPONSE_BYTES, SendError, SendErrorKind};
+
     use super::{check, days_from_civil, http_date, retry_after, target_of};
 
     #[test]
@@ -788,6 +849,20 @@ mod tests {
             retry_after(Some("Wed, 31 Dec 2025 23:59:00 GMT"), now),
             Some(std::time::Duration::ZERO)
         );
+        // Nothing of these overflows, whatever the header says.
+        assert_eq!(retry_after(Some("1e300"), now), None);
+        // A large number of seconds is a long wait, and not an overflow.
+        let _ = retry_after(Some("9223372036854775807"), now);
+        assert_eq!(
+            retry_after(Some("Thu, 01 Jan 99999999999999999999 00:02:00 GMT"), now),
+            None
+        );
+        assert_eq!(
+            retry_after(Some("Thu, 01 Jan 2026 99999999999999999999:02:00 GMT"), now),
+            None
+        );
+        assert_eq!(retry_after(Some("Thu, 01 Jan 2026 00:02:00:00 GMT"), now), None);
+        assert_eq!(retry_after(Some("Thu, 32 Jan 2026 00:02:00 GMT"), now), None);
         for none in [
             "soon",
             "-5",
@@ -807,6 +882,48 @@ mod tests {
         assert_eq!(days_from_civil(2026, 1, 1), 20_454);
         assert_eq!(days_from_civil(2000, 3, 1), 11_017);
         assert_eq!(http_date("Sun, 06 Nov 1994 08:49:37 GMT"), Some(784_111_777));
+    }
+
+    #[test]
+    fn a_reply_is_read_and_a_failure_is_made_from_its_own() {
+        use crate::transport::HttpResponse;
+
+        let now = 1_767_225_600;
+        assert_eq!(
+            super::read_reply(200, br#"{"name":"projects/p/messages/1"}"#).expect("a reply"),
+            json!({"name": "projects/p/messages/1"})
+        );
+        assert_eq!(
+            super::read_reply(500, br#"{"name":"projects/p/messages/1"}"#),
+            Err(Error::InvalidResponse("FCM", "the reply is a failure"))
+        );
+        assert_eq!(
+            super::read_reply(200, b"not json"),
+            Err(Error::InvalidResponse("FCM", "the reply is not a JSON object"))
+        );
+        assert_eq!(
+            super::read_reply(200, &vec![b' '; MAX_RESPONSE_BYTES + 1]),
+            Err(Error::InvalidResponse("FCM", "the reply is longer than 64 KiB"))
+        );
+
+        let refused = HttpResponse::new(
+            429,
+            r#"{"error":{"code":429,"message":"Quota exceeded.","status":"RESOURCE_EXHAUSTED"}}"#,
+        )
+        .with_header("retry-after", "30");
+        let error = SendError::from_reply(429, &refused, now);
+        assert_eq!(error.kind(), SendErrorKind::QuotaExceeded);
+        assert_eq!(error.message(), "Quota exceeded.");
+        assert_eq!(error.retry_after(), Some(Duration::from_secs(30)));
+        assert_eq!(
+            super::read_token_reply(
+                200,
+                br#"{"access_token":"synthetic","expires_in":3600,"token_type":"Bearer"}"#
+            )
+            .expect("a token"),
+            ("synthetic".to_owned(), 3_600)
+        );
+        assert!(super::read_token_reply(500, b"").is_err());
     }
 
     #[test]
