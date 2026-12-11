@@ -17,7 +17,7 @@ use laravel::notification;
 use laravel::notification::Channel;
 use laravel_rust_fcm::{
     Error, FcmChannel, FcmMessage, FcmTopicChannel, Notification as FcmNotification, NotificationFailed,
-    Topic,
+    Receives, Topic, TopicRoute,
     testing::{self, Failure},
 };
 use serde_json::json;
@@ -269,6 +269,162 @@ async fn the_fake_sends_nothing_and_needs_no_credentials() {
             // Without the fake and without credentials, the send says why it cannot.
             let error = notification::to(&user("expired-token")).send(AccountActivated).await.expect_err("no sender");
             assert!(error.to_string().contains("FCM_CREDENTIALS is not set"), "{error}");
+        })
+        .await;
+}
+
+/// A notifiable that receives on whatever topic the message names.
+struct Team {
+    topic: String,
+}
+
+impl Receives<FcmTopicChannel> for Team {
+    fn route(&self) -> Option<laravel_rust_fcm::TopicRoute> {
+        Some(TopicRoute::FromMessage)
+    }
+}
+
+/// A notification for a team's own topic, which the message names.
+struct Deployed(String);
+
+#[notification]
+impl Deployed {
+    #[via(FcmTopicChannel)]
+    fn fcm(&self, team: &Team) -> FcmMessage {
+        FcmMessage::new()
+            .topic(team.topic.clone())
+            .notification(FcmNotification::new().title("Deployed"))
+    }
+}
+
+/// A notifiable receives on the topic the message names, when it is no anonymous notifiable.
+#[tokio::test]
+async fn a_model_receives_on_the_topic_the_message_names() {
+    let server = Server::start(vec![taken()]).await;
+    let application = app(&server, &[]);
+    application
+        .scope(async || {
+            let team = Team {
+                topic: "team-42".to_owned(),
+            };
+            notification::to(&team)
+                .send(Deployed("abc123".to_owned()))
+                .await
+                .expect("sent");
+        })
+        .await;
+
+    let sent = server.fcm_requests();
+    assert_eq!(sent.len(), 1);
+    assert_eq!(sent[0].json()["message"]["topic"], "team-42");
+}
+
+/// Code that sends outside a notification reads the report and drops the tokens FCM does not know.
+#[tokio::test]
+async fn code_sends_to_many_tokens_and_reads_the_report() {
+    let server = Server::start(vec![taken()])
+        .await
+        .answers_for(
+            "expired-token",
+            Step::json(404, json!({ "error": { "code": 404, "message": "Requested entity was not found.", "status": "NOT_FOUND" } })),
+        );
+    let application = app(&server, &[]);
+    application
+        .scope(async || {
+            let fcm = (*laravel::resolve::<laravel_rust_fcm::Fcm>()
+                .await
+                .expect("the service"))
+            .clone();
+            let message = FcmMessage::new().notification(FcmNotification::new().title("Invoice paid"));
+            let report = fcm
+                .send_multicast(&message, ["a-device-token", "expired-token"])
+                .await
+                .expect("sent");
+
+            assert_eq!(report.valid_tokens(), ["a-device-token"]);
+            assert_eq!(report.unknown_tokens(), ["expired-token"]);
+            for failure in report.failures() {
+                // Delete the device that has this token.
+                assert_eq!(failure.target().value(), "expired-token");
+            }
+        })
+        .await;
+    assert_eq!(server.fcm_requests().len(), 2);
+}
+
+/// A message can name another sender: a project of its own.
+struct EuInvoice;
+
+#[notification]
+impl EuInvoice {
+    #[via(FcmChannel)]
+    fn fcm(&self, _user: &User) -> FcmMessage {
+        FcmMessage::new()
+            .using_client("europe")
+            .notification(FcmNotification::new().title("Invoice"))
+    }
+}
+
+#[tokio::test]
+async fn a_message_can_name_another_sender() {
+    let server = Server::start(vec![taken()]).await;
+    let europe = support::credentials_file("europe-synthetic-project");
+    let application = support::app_configured(
+        &server,
+        &[("FCM_SENDERS", &format!("europe={}", europe.display()))],
+        |_| {},
+    );
+    application
+        .scope(async || {
+            notification::to(&user("a-device-token"))
+                .send(EuInvoice)
+                .await
+                .expect("sent");
+        })
+        .await;
+
+    let sent = server.fcm_requests();
+    assert_eq!(sent.len(), 1);
+    assert_eq!(
+        sent[0].path,
+        "/v1/projects/europe-synthetic-project/messages:send"
+    );
+}
+
+/// The fake tells what went to a token and to a topic, as FCM would have received it.
+#[tokio::test]
+async fn the_fake_tells_what_went_where() {
+    let application = app_without_server(&[]);
+    application
+        .scope(async || {
+            let fake = testing::fake().await.expect("a fake");
+            let message = FcmMessage::new()
+                .notification(FcmNotification::new().title("Account Activated"))
+                .data([("user_id", "42")]);
+
+            notification::to(&user("a-device-token")).send(AccountActivated).await.expect("sent");
+            notification::to(&Topic::new("news")).send(BlogCreated).await.expect("sent");
+
+            let sent = fake.sent();
+            assert_eq!(sent[0].sender, "default");
+            assert_eq!(sent[0].target.value(), "a-device-token");
+            assert!(!sent[0].validate_only);
+            fake.assert_sent_to(
+                "a-device-token",
+                &json!({
+                    "data": { "user_id": "42" },
+                    "notification": { "title": "Account Activated", "body": "Your account has been activated." },
+                    "token": "a-device-token",
+                    "apns": { "headers": { "apns-push-type": "alert" } },
+                }),
+            );
+            assert_eq!(
+                fake.sent_to_topic("news")[0],
+                json!({ "topic": "news", "notification": { "title": "A new post" }, "apns": { "headers": { "apns-push-type": "alert" } } })
+            );
+            assert!(fake.sent_to("another-token").is_empty());
+            assert_eq!(message.to_value().expect("a message")["notification"]["title"], "Account Activated");
+            fake.reset().assert_nothing_sent();
         })
         .await;
 }
