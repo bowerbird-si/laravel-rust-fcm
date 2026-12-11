@@ -1,6 +1,7 @@
 //! What FCM answered for each target. PHP: `Kreait\Firebase\Messaging\SendReport` and
 //! `MulticastSendReport`, and the `MessagingException` classes each failure holds.
 
+use std::fmt;
 use std::time::Duration;
 
 use serde_json::Value;
@@ -109,7 +110,7 @@ pub enum SendErrorKind {
 }
 
 /// Why FCM did not take a message for one target. PHP: the `MessagingException` the `SendReport` holds.
-#[derive(Debug, Clone, PartialEq, Eq, Error)]
+#[derive(Clone, PartialEq, Eq, Error)]
 #[error("{message}")]
 pub struct SendError {
     kind: SendErrorKind,
@@ -120,6 +121,28 @@ pub struct SendError {
     unregistered: bool,
     /// Whether the message as it arrived calls the token invalid: the words are read then, and once.
     invalid_token: bool,
+}
+
+/// `Debug` writes the message as it is, not as a string literal: an escape could spell the token with
+/// what follows it, and the message is what FCM said, which `Display` writes as it is too.
+impl fmt::Debug for SendError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("SendError")
+            .field("kind", &self.kind)
+            .field("message", &AsWritten(&self.message))
+            .field("errors", &self.errors)
+            .field("retry_after", &self.retry_after)
+            .finish_non_exhaustive()
+    }
+}
+
+/// A text for `Debug` as it is, without the escapes of a string literal.
+struct AsWritten<'a>(&'a str);
+
+impl fmt::Debug for AsWritten<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.0)
+    }
 }
 
 /// How FCM types the detail of an error that names a reason.
@@ -216,9 +239,10 @@ impl SendError {
         self.unregistered
     }
 
-    /// The same failure with every occurrence of each secret replaced by `[not shown]`: the message and
-    /// the reply quote FCM, and FCM may have quoted the token back. What is left out is each secret as
-    /// it was given, in one piece.
+    /// The same failure with every secret taken out of the message and of the reply: both quote FCM,
+    /// and FCM may have quoted the token back. What is left out is each secret as it was given, in one
+    /// piece. A message that is JSON is read as the text it is, so that only what holds a secret
+    /// changes; another has it replaced where it stands.
     pub(crate) fn without(&mut self, secrets: &[&str]) {
         // The longest first: when one is part of another, the longer is whole when it is taken out.
         let mut secrets: Vec<&str> = secrets
@@ -227,20 +251,22 @@ impl SendError {
             .filter(|secret| !secret.is_empty())
             .collect();
         secrets.sort_by_key(|secret| std::cmp::Reverse(secret.len()));
-        for secret in secrets {
-            // The message can be FCM's reply quoted whole, when the reply is JSON and says no message.
-            // It is kept as it is only when the token cannot be in it unread: the text does not hold
-            // it and has no escape, so nothing in it decodes to it. Otherwise the reply is parsed,
-            // every occurrence is left out, and the quote written back. Parsing on its own drops a
-            // member that is named twice and writes a number its own way, so what was parsed is not
-            // compared with the text to decide: the text alone says whether the token is in it.
-            let quoted = self.message.contains(secret) || self.message.contains('\\');
-            if quoted && let Ok(mut value) = serde_json::from_str::<Value>(&self.message) {
-                redact(&mut value, secret);
-                self.message = value.to_string();
-            } else if self.message.contains(secret) {
-                self.message = self.message.replace(secret, "[not shown]");
+        secrets.dedup();
+        // The message can be FCM's reply quoted whole, when the reply is JSON and says no message.
+        // Every secret is read in one pass over the text: a string as it was written and as it decodes,
+        // a number as it was written. Parsing the whole and writing it back would drop a member named
+        // twice, change the spacing and write a number its own way, and write back in a number what a
+        // pass before had taken out for another secret.
+        if let Some(quiet) = quiet_text(&self.message, &secrets) {
+            self.message = quiet;
+        } else {
+            for secret in &secrets {
+                if self.message.contains(secret) {
+                    self.message = self.message.replace(secret, "[not shown]");
+                }
             }
+        }
+        for secret in &secrets {
             redact(&mut self.errors, secret);
         }
     }
@@ -289,29 +315,37 @@ pub(crate) fn has_reason(errors: &Value, reason: &str) -> bool {
         })
 }
 
+/// The text with every occurrence of the secret replaced by `[not shown]`. Written back as a JSON
+/// string, the letter of an escape can start the token with what follows it, as the `t` of `\t` does
+/// before a tab and the rest of the token: a text whose quote spells the token is `[not shown]` whole.
+fn hush(text: &str, secret: &str) -> String {
+    let quiet = if text.contains(secret) {
+        text.replace(secret, "[not shown]")
+    } else {
+        text.to_owned()
+    };
+
+    if spells(&quiet, secret) {
+        String::from("[not shown]")
+    } else {
+        quiet
+    }
+}
+
+/// Whether the text spells the secret as it is, or as a JSON string writes it.
+fn spells(text: &str, secret: &str) -> bool {
+    text.contains(secret)
+        || ((text.contains(['"', '\\']) || text.chars().any(char::is_control))
+            && Value::String(text.to_owned()).to_string().contains(secret))
+}
+
 /// Replaces the secret in every string of a value, the names of an object's members included, and in a
 /// number, a boolean or a null that spells it: a reply can quote a token anywhere, and a token can be
-/// digits or a word. What is not a string becomes one. A string whose quote, written back, spells the
-/// token is not shown at all.
+/// digits or a word. What is not a string becomes one. A string whose quote spells the token is not
+/// shown at all.
 pub(crate) fn redact(value: &mut Value, secret: &str) {
-    let hush = |text: &str| {
-        let quiet = if text.contains(secret) {
-            text.replace(secret, "[not shown]")
-        } else {
-            text.to_owned()
-        };
-        // Written back, the letter of an escape can start the token with what follows it, as the `t`
-        // of `\t` does before what was a tab and the rest of the token.
-        if (quiet.contains(['"', '\\']) || quiet.chars().any(char::is_control))
-            && Value::String(quiet.clone()).to_string().contains(secret)
-        {
-            String::from("[not shown]")
-        } else {
-            quiet
-        }
-    };
     match value {
-        Value::String(text) => *text = hush(text),
+        Value::String(text) => *text = hush(text, secret),
         Value::Number(number) => {
             if number.to_string().contains(secret) {
                 *value = Value::String("[not shown]".to_owned());
@@ -333,7 +367,7 @@ pub(crate) fn redact(value: &mut Value, secret: &str) {
                 .iter_mut()
                 .map(|(name, field)| {
                     redact(field, secret);
-                    (hush(name), field.clone())
+                    (hush(name, secret), field.clone())
                 })
                 .collect();
             *fields = redacted;
@@ -341,8 +375,9 @@ pub(crate) fn redact(value: &mut Value, secret: &str) {
     }
 }
 
-/// Whether a value holds any of the secrets: in a string, in a number, in a boolean or a null, or in
-/// the name of a member. What is looked for is each secret as it was given, in one piece.
+/// Whether a value spells any of the secrets: in a string as it is or as it is written back, in a
+/// number, in a boolean or a null, or in the name of a member. What is looked for is each secret as it
+/// was given, in one piece.
 ///
 /// A caller that carries its own requests asks this of what it read with `read_reply`, for a send FCM
 /// took: a reply that quotes the token is not FCM's, and the client gives none of it back.
@@ -351,7 +386,7 @@ pub fn quotes_token(value: &Value, secrets: &[&str]) -> bool {
     let held = |text: &str| {
         secrets
             .iter()
-            .any(|secret| !secret.is_empty() && text.contains(secret))
+            .any(|secret| !secret.is_empty() && spells(text, secret))
     };
     match value {
         Value::String(text) => held(text),
@@ -363,6 +398,98 @@ pub fn quotes_token(value: &Value, secrets: &[&str]) -> bool {
             .iter()
             .any(|(name, field)| held(name) || quotes_token(field, secrets)),
     }
+}
+
+/// A JSON text with every secret taken out, or `None` when the text is not JSON. A string is read as
+/// it was written and as it decodes; a number, a boolean or a null as it was written, and one that
+/// spells a secret becomes the string `[not shown]`. Everything else stays as it came.
+fn quiet_text(text: &str, secrets: &[&str]) -> Option<String> {
+    let bytes = text.as_bytes();
+    let mut quiet = String::with_capacity(text.len());
+    fn mute<'a>(written: &'a str, secrets: &[&str]) -> &'a str {
+        if secrets.iter().any(|secret| written.contains(secret)) {
+            "\"[not shown]\""
+        } else {
+            written
+        }
+    }
+    let mut at = 0;
+    while at < bytes.len() {
+        match bytes[at] {
+            b'"' => {
+                let end = string_end(bytes, at)?;
+                quiet.push_str(&quiet_string(&text[at..=end], secrets)?);
+                at = end + 1;
+            }
+            b'-' | b'0'..=b'9' => {
+                let end = number_end(bytes, at);
+                quiet.push_str(mute(&text[at..end], secrets));
+                at = end;
+            }
+            b't' | b'f' | b'n' => {
+                let word = ["true", "false", "null"]
+                    .into_iter()
+                    .find(|word| text[at..].starts_with(word))?;
+                quiet.push_str(mute(word, secrets));
+                at += word.len();
+            }
+            b'{' | b'}' | b'[' | b']' | b',' | b':' | b' ' | b'\t' | b'\n' | b'\r' => {
+                quiet.push(bytes[at] as char);
+                at += 1;
+            }
+            _ => return None,
+        }
+    }
+
+    Some(quiet)
+}
+
+/// Where the string that starts at `at` ends: the index of its closing quote.
+fn string_end(bytes: &[u8], at: usize) -> Option<usize> {
+    let mut index = at + 1;
+    while index < bytes.len() {
+        match bytes[index] {
+            b'"' => return Some(index),
+            b'\\' => index += 2,
+            _ => index += 1,
+        }
+    }
+
+    None
+}
+
+/// Where the number that starts at `at` ends.
+fn number_end(bytes: &[u8], at: usize) -> usize {
+    let mut end = at;
+    while end < bytes.len() && matches!(bytes[end], b'-' | b'+' | b'.' | b'e' | b'E' | b'0'..=b'9') {
+        end += 1;
+    }
+
+    end
+}
+
+/// A string of a JSON text, its quotes included, with every secret taken out; `None` when it is not
+/// one. As it was written, the letter of an escape can start the token with what follows it: such a
+/// string is `[not shown]` whole.
+fn quiet_string(written: &str, secrets: &[&str]) -> Option<String> {
+    if secrets
+        .iter()
+        .any(|secret| written[1..written.len() - 1].contains(secret))
+    {
+        return Some(String::from("\"[not shown]\""));
+    }
+    let Value::String(decoded) = serde_json::from_str(written).ok()? else {
+        return None;
+    };
+    if !secrets.iter().any(|secret| decoded.contains(secret)) {
+        return Some(written.to_owned());
+    }
+    let mut quiet = decoded;
+    for secret in secrets {
+        quiet = hush(&quiet, secret);
+    }
+
+    Some(Value::String(quiet).to_string())
 }
 
 /// PHP's `preg_match('/((not.+valid)|invalid).+token/i', $message)`, read a line at a time as the expression
@@ -743,7 +870,7 @@ mod tests {
 
         failure.without(&["1234567890"]);
 
-        // The message is the reply quoted whole: it is parsed, redacted and written back.
+        // The message is the reply quoted whole: read as the text it is.
         assert_eq!(
             failure.message(),
             r#"{"error":{"code":400,"n":"[not shown]","escaped":"[not shown]"}}"#
@@ -760,33 +887,58 @@ mod tests {
             &json!({ "a": ["x", 12, false, Value::Null] }),
             &["1234567890"]
         ));
+        assert!(quotes_token(&json!([true]), &["true"]));
     }
 
     #[test]
-    fn a_member_named_twice_and_a_number_written_another_way_do_not_hide_the_token() {
-        // Parsing keeps the last of two members of one name, and writes a number its own way. The text
-        // alone says whether the token is in it.
+    fn a_member_named_twice_does_not_hide_the_token_and_nothing_else_changes() {
+        // A string is read as it was written and as it decodes, and a number as it was written. Parsing
+        // the whole would keep the last of two members of one name and write the number another way.
         let mut twice = SendError::new(
             SendErrorKind::MessagingError,
-            r#"{"note":"1234567890","note":"nothing"}"#,
+            r#"{"note":"1234567890", "note": "nothing" }"#,
         );
         twice.without(&["1234567890"]);
-        assert_eq!(twice.message(), r#"{"note":"nothing"}"#);
+        assert_eq!(twice.message(), r#"{"note":"[not shown]", "note": "nothing" }"#);
 
         let mut spelled = SendError::new(SendErrorKind::MessagingError, r#"{"n":123456789e1}"#);
         spelled.without(&["123456789e1"]);
-        assert_eq!(spelled.message(), r#"{"n":1234567890.0}"#);
+        assert_eq!(spelled.message(), r#"{"n":"[not shown]"}"#);
 
-        // A quote that says nothing of the token is kept as it came.
-        let mut kept = SendError::new(
-            SendErrorKind::MessagingError,
-            r#"{"error": {"code": 400, "message": {"nested": true}}}"#,
-        );
+        // A quote that says nothing of the token is kept as it came, an escape and a long number in it
+        // included.
+        let kept_text = r#"{"error": {"code": 400, "text": "caf\u00e9", "n": 9007199254740993.0}}"#;
+        let mut kept = SendError::new(SendErrorKind::MessagingError, kept_text);
         kept.without(&["1234567890"]);
-        assert_eq!(
-            kept.message(),
-            r#"{"error": {"code": 400, "message": {"nested": true}}}"#
+        assert_eq!(kept.message(), kept_text);
+    }
+
+    #[test]
+    fn two_tokens_are_taken_out_in_one_pass() {
+        // After a retry both tokens were carried. A pass for each could write the number back in a
+        // spelling that holds the token a pass before had looked for.
+        let mut failure = SendError::new(
+            SendErrorKind::MessagingError,
+            r#"{"n":9007199254740993.0,"a":"first-token-0001","b":"next-token-00002"}"#,
         );
+        failure.without(&["first-token-0001", "next-token-00002"]);
+
+        assert_eq!(
+            failure.message(),
+            r#"{"n":9007199254740993.0,"a":"[not shown]","b":"[not shown]"}"#
+        );
+    }
+
+    #[test]
+    fn a_number_json_cannot_hold_does_not_stop_the_reading() {
+        // The whole cannot be parsed for its number, and the escape in the string decodes to the token.
+        let mut failure = SendError::new(
+            SendErrorKind::MessagingError,
+            r#"{"n":1e999,"note":"synthetic\u002daccess\u002dtoken"}"#,
+        );
+        failure.without(&["synthetic-access-token"]);
+
+        assert_eq!(failure.message(), r#"{"n":1e999,"note":"[not shown]"}"#);
     }
 
     #[test]
@@ -833,5 +985,35 @@ mod tests {
         failure.without(&[token]);
 
         assert_eq!(failure.message(), r#"{"note":"[not shown]"}"#);
+    }
+
+    #[test]
+    fn a_quote_that_spells_the_token_is_not_given_back() {
+        // What was parsed has a tab and the rest of the token. Written back, the `t` of `\t` starts it.
+        let token = "tttttttttttttttttttttttt";
+        let result = json!({ "name": "projects/p/messages/1", "note": format!("\t{}", &token[1..]) });
+
+        assert!(quotes_token(&result, &[token]));
+        assert!(!quotes_token(&result, &["false"]));
+
+        // Any escape whose letter starts the token: `\u0001` for one that starts with `u0001`.
+        let token = "u0001abcdefgh";
+        let result = json!({ "note": format!("\u{1}{}", &token[5..]) });
+
+        assert!(quotes_token(&result, &[token]));
+    }
+
+    #[test]
+    fn debug_writes_the_message_as_it_is() {
+        // Written as a string literal, the `t` of a tab would start the token again.
+        let token = "tttttttttttttttttttttttt";
+        let failure = SendError::new(
+            SendErrorKind::InvalidMessage,
+            format!("\t{} is not a token", &token[1..]),
+        );
+
+        assert!(!format!("{failure}").contains(token));
+        assert!(!format!("{failure:?}").contains(token), "{failure:?}");
+        assert!(format!("{failure:?}").contains("is not a token"));
     }
 }

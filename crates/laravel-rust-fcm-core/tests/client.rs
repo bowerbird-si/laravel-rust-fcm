@@ -701,8 +701,53 @@ async fn a_member_named_twice_does_not_hide_the_token() {
     let report = client.send_multicast(&alert(), ["a"]).await.expect("a report");
     let error = report.items()[0].error().expect("a failure");
 
-    assert_eq!(error.message(), r#"{"error":{"code":400},"note":"nothing"}"#);
+    assert_eq!(
+        error.message(),
+        r#"{"error":{"code":400},"note":"[not shown]","note":"nothing"}"#
+    );
     assert!(!format!("{error:?}").contains("synthetic"), "{error:?}");
+}
+
+/// A token that starts with `t`, spelled in a reply as the `t` of `\t` and then the rest of it. A
+/// success that spells it is not given back, and `Debug` of the report holds none of it.
+#[tokio::test]
+async fn a_success_that_spells_the_token_in_an_escape_is_not_given_back() {
+    let script = Script::new(vec![Reply::Response(HttpResponse::new(
+        200,
+        r#"{"name":"projects/synthetic/messages/1","note":"\tabcdefghijklmnop"}"#,
+    ))]);
+    *script.token.lock().expect("the record is not poisoned") = Some(Reply::Response(HttpResponse::new(
+        200,
+        r#"{"access_token":"tabcdefghijklmnop","expires_in":3600}"#,
+    )));
+    let client = frozen_client(&script, Arc::new(Mutex::new(1_000_000)));
+
+    let report = client.send_multicast(&alert(), ["a"]).await.expect("a report");
+
+    assert!(report.items()[0].is_withheld());
+    assert!(!format!("{report:?}").contains("tabcdefghijklmnop"), "{report:?}");
+}
+
+/// The same token in the message FCM says, after a tab: `Debug` of the failure writes the message as
+/// it is, and does not spell the token with the escape of the tab.
+#[tokio::test]
+async fn debug_of_a_failure_does_not_spell_the_token() {
+    let said = r#"{"error":{"code":400,"message":"\tabcdefghijklmnop is no token"}}"#;
+    let script = Script::new(vec![Reply::Response(HttpResponse::new(400, said))]);
+    *script.token.lock().expect("the record is not poisoned") = Some(Reply::Response(HttpResponse::new(
+        200,
+        r#"{"access_token":"tabcdefghijklmnop","expires_in":3600}"#,
+    )));
+    let client = frozen_client(&script, Arc::new(Mutex::new(1_000_000)));
+
+    let error = client.send(&alert()).await.expect_err("refused");
+    let Error::Messaging(failure) = &error else {
+        panic!("a messaging failure, not {error}")
+    };
+
+    assert!(!format!("{error}").contains("tabcdefghijklmnop"), "{error}");
+    assert!(!format!("{error:?}").contains("tabcdefghijklmnop"), "{error:?}");
+    assert!(failure.message().ends_with(" is no token"));
 }
 
 #[tokio::test]
