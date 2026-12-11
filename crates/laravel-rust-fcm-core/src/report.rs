@@ -367,6 +367,8 @@ pub struct SendReport {
     target: MessageTarget,
     result: Option<Value>,
     error: Option<SendError>,
+    /// FCM's reply quoted the access token, so none of it is the result.
+    withheld: bool,
 }
 
 impl SendReport {
@@ -377,6 +379,18 @@ impl SendReport {
             target: target.into(),
             result: Some(result),
             error: None,
+            withheld: false,
+        }
+    }
+
+    /// A report for a message FCM took, whose reply quoted the access token: none of the reply is the
+    /// result, and what is says so.
+    pub(crate) fn withheld(target: impl Into<MessageTarget>) -> Self {
+        Self {
+            target: target.into(),
+            result: Some(serde_json::json!({ "withheld": "the reply quoted the access token" })),
+            error: None,
+            withheld: true,
         }
     }
 
@@ -387,6 +401,7 @@ impl SendReport {
             target: target.into(),
             result: None,
             error: Some(error),
+            withheld: false,
         }
     }
 
@@ -413,9 +428,20 @@ impl SendReport {
     }
 
     /// What FCM answered, for a message it took. PHP: `SendReport::result()`.
+    ///
+    /// When the reply quoted the access token, none of it is here: what is says so, and
+    /// [`is_withheld`](Self::is_withheld) holds.
     #[must_use]
     pub fn result(&self) -> Option<&Value> {
         self.result.as_ref()
+    }
+
+    /// Whether FCM's reply quoted the access token, so none of it is the result. What
+    /// [`result`](Self::result) holds then is the package's own object, `{"withheld": "the reply
+    /// quoted the access token"}`, and not FCM's answer.
+    #[must_use]
+    pub fn is_withheld(&self) -> bool {
+        self.withheld
     }
 
     /// Why FCM refused the message. PHP: `SendReport::error()`.

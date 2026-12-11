@@ -673,11 +673,9 @@ fn settle(
         let result = read_reply(reply.status, &reply.body)?;
         // What FCM sent back may quote the token. Then none of it is given back: FCM's own reply to a
         // send is a name, and one that echoes the token is not FCM's.
-        let result = if quotes(&result, secrets) {
-            serde_json::json!({ "withheld": "the reply quoted the access token" })
-        } else {
-            result
-        };
+        if quotes(&result, secrets) {
+            return Ok(SendReport::withheld(target));
+        }
 
         return Ok(SendReport::success(target, result));
     }

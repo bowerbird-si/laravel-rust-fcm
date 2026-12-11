@@ -682,6 +682,12 @@ async fn a_success_that_quotes_the_token_is_not_given_back() {
         reply,
         serde_json::json!({ "withheld": "the reply quoted the access token" })
     );
+
+    // A report says that it holds none of the reply, where a caller would read it as FCM's answer.
+    let script = Script::new(vec![Reply::Response(HttpResponse::new(200, echoed))]);
+    let client = frozen_client(&script, Arc::new(Mutex::new(1_000_000)));
+    let report = client.send_multicast(&alert(), ["a"]).await.expect("a report");
+    assert!(report.items()[0].is_withheld());
 }
 
 /// A reply that says no message is quoted whole. The token is in the first of two members of one name,
