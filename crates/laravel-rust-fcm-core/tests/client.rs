@@ -781,6 +781,25 @@ impl Transport for Refusing {
 }
 
 #[tokio::test]
+async fn a_json_reply_quoted_whole_does_not_repeat_the_token_in_any_spelling() {
+    // The reply is JSON and says no message, so it is quoted whole. The token is in it as a JSON
+    // escape, and as itself.
+    let quoted = r#"{"error":{"code":400,"details":[{"note":"synthetic\u002daccess\u002dtoken"},{"n":"synthetic-access-token"}]}}"#;
+    let script = Script::new(vec![Reply::Response(HttpResponse::new(400, quoted))]);
+    let client = frozen_client(&script, Arc::new(Mutex::new(1_000_000)));
+
+    let report = client.send_multicast(&alert(), ["a"]).await.expect("a report");
+    let error = report.items()[0].error().expect("a failure");
+
+    assert_eq!(
+        error.message(),
+        r#"{"error":{"code":400,"details":[{"note":"[not shown]"},{"n":"[not shown]"}]}}"#
+    );
+    assert!(!format!("{error:?}").contains("synthetic"), "{error:?}");
+    assert!(!format!("{error:?}").contains("u002d"), "{error:?}");
+}
+
+#[tokio::test]
 async fn a_token_that_spells_a_reason_does_not_hide_it() {
     let unregistered = r#"{"error":{"code":404,"message":"Requested entity was not found.","status":"NOT_FOUND","details":[{"@type":"type.googleapis.com/google.firebase.fcm.v1.FcmError","errorCode":"UNREGISTERED"}]}}"#;
     let script = Script::new(vec![Reply::Response(HttpResponse::new(404, unregistered))]);

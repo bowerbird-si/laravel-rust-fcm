@@ -157,6 +157,9 @@ impl SendError {
     }
 
     /// FCM's reply as JSON, and an empty list when the reply was not JSON. PHP: `errors()`.
+    ///
+    /// A failure the client reports leaves the access token out of this, where FCM may have quoted
+    /// it: an occurrence is `[not shown]`, in the name of a member as in its value.
     #[must_use]
     pub fn errors(&self) -> &Value {
         &self.errors
@@ -210,7 +213,17 @@ impl SendError {
     /// the reply quote FCM, and FCM may have quoted the token back.
     pub(crate) fn without(&mut self, secrets: &[&str]) {
         for secret in secrets.iter().filter(|secret| !secret.is_empty()) {
-            if self.message.contains(secret) {
+            // The message can be FCM's reply quoted whole, when the reply is JSON and says no message.
+            // Then every escape of the token in it is decoded, left out, and the quote written back.
+            // It is parsed first: replacing the token where it stands could make it no JSON.
+            if let Ok(mut quoted) = serde_json::from_str::<Value>(&self.message) {
+                let before = quoted.to_string();
+                redact(&mut quoted, secret);
+                let after = quoted.to_string();
+                if before != after {
+                    self.message = after;
+                }
+            } else if self.message.contains(secret) {
                 self.message = self.message.replace(secret, "[not shown]");
             }
             redact(&mut self.errors, secret);
@@ -247,8 +260,8 @@ pub(crate) fn has_reason(errors: &Value, reason: &str) -> bool {
     })
 }
 
-/// Replaces the secret in every string of a value, the names of an object's members included: a reply
-/// can quote a token anywhere.
+/// Replaces the secret in every string of a value, the names of an object's members and the numbers
+/// included: a reply can quote a token anywhere, and a token can be digits.
 pub(crate) fn redact(value: &mut Value, secret: &str) {
     let muted = |text: &str| {
         if text.contains(secret) {
@@ -261,6 +274,11 @@ pub(crate) fn redact(value: &mut Value, secret: &str) {
         Value::String(text) => {
             if let Some(quiet) = muted(text) {
                 *text = quiet;
+            }
+        }
+        Value::Number(number) => {
+            if number.to_string().contains(secret) {
+                *value = Value::String("[not shown]".to_owned());
             }
         }
         Value::Array(items) => items.iter_mut().for_each(|item| redact(item, secret)),
@@ -614,6 +632,27 @@ mod tests {
                 "list": ["[not shown]"],
                 "[not shown]": "name",
             })
+        );
+    }
+
+    #[test]
+    fn a_token_of_digits_is_left_out_of_a_number_and_of_a_quoted_reply() {
+        let mut failure = SendError::new(
+            SendErrorKind::MessagingError,
+            r#"{"error":{"code":400,"n":1234567890,"escaped":"12345\u00367890"}}"#,
+        )
+        .with_errors(json!({ "error": { "n": 1234567890, "escaped": "1234567890" } }));
+
+        failure.without(&["1234567890"]);
+
+        // The message is the reply quoted whole: it is parsed, redacted and written back.
+        assert_eq!(
+            failure.message(),
+            r#"{"error":{"code":400,"n":"[not shown]","escaped":"[not shown]"}}"#
+        );
+        assert_eq!(
+            failure.errors(),
+            &json!({ "error": { "n": "[not shown]", "escaped": "[not shown]" } })
         );
     }
 }
