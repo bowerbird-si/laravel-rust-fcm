@@ -684,6 +684,21 @@ async fn a_success_that_quotes_the_token_is_not_given_back() {
     );
 }
 
+/// A reply that says no message is quoted whole. The token is in the first of two members of one name,
+/// of which parsing keeps only the last: the text is what is read for the token, not what was parsed.
+#[tokio::test]
+async fn a_member_named_twice_does_not_hide_the_token() {
+    let quoted = r#"{"error":{"code":400},"note":"synthetic-access-token","note":"nothing"}"#;
+    let script = Script::new(vec![Reply::Response(HttpResponse::new(400, quoted))]);
+    let client = frozen_client(&script, Arc::new(Mutex::new(1_000_000)));
+
+    let report = client.send_multicast(&alert(), ["a"]).await.expect("a report");
+    let error = report.items()[0].error().expect("a failure");
+
+    assert_eq!(error.message(), r#"{"error":{"code":400},"note":"nothing"}"#);
+    assert!(!format!("{error:?}").contains("synthetic"), "{error:?}");
+}
+
 #[tokio::test]
 async fn what_the_transport_says_is_not_repeated_either() {
     let first = Arc::new(Script::default());

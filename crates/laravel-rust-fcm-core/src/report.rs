@@ -210,19 +210,27 @@ impl SendError {
     }
 
     /// The same failure with every occurrence of each secret replaced by `[not shown]`: the message and
-    /// the reply quote FCM, and FCM may have quoted the token back.
+    /// the reply quote FCM, and FCM may have quoted the token back. What is left out is each secret as
+    /// it was given, in one piece.
     pub(crate) fn without(&mut self, secrets: &[&str]) {
-        for secret in secrets.iter().filter(|secret| !secret.is_empty()) {
+        // The longest first: when one is part of another, the longer is whole when it is taken out.
+        let mut secrets: Vec<&str> = secrets
+            .iter()
+            .copied()
+            .filter(|secret| !secret.is_empty())
+            .collect();
+        secrets.sort_by_key(|secret| std::cmp::Reverse(secret.len()));
+        for secret in secrets {
             // The message can be FCM's reply quoted whole, when the reply is JSON and says no message.
-            // Then every escape of the token in it is decoded, left out, and the quote written back.
-            // It is parsed first: replacing the token where it stands could make it no JSON.
-            if let Ok(mut quoted) = serde_json::from_str::<Value>(&self.message) {
-                let before = quoted.to_string();
-                redact(&mut quoted, secret);
-                let after = quoted.to_string();
-                if before != after {
-                    self.message = after;
-                }
+            // It is kept as it is only when the token cannot be in it unread: the text does not hold
+            // it and has no escape, so nothing in it decodes to it. Otherwise the reply is parsed,
+            // every occurrence is left out, and the quote written back. Parsing on its own drops a
+            // member that is named twice and writes a number its own way, so what was parsed is not
+            // compared with the text to decide: the text alone says whether the token is in it.
+            let quoted = self.message.contains(secret) || self.message.contains('\\');
+            if quoted && let Ok(mut value) = serde_json::from_str::<Value>(&self.message) {
+                redact(&mut value, secret);
+                self.message = value.to_string();
             } else if self.message.contains(secret) {
                 self.message = self.message.replace(secret, "[not shown]");
             }
@@ -681,4 +689,32 @@ mod tests {
             &["1234567890"]
         ));
     }
+
+    #[test]
+    fn a_member_named_twice_and_a_number_written_another_way_do_not_hide_the_token() {
+        // Parsing keeps the last of two members of one name, and writes a number its own way. The text
+        // alone says whether the token is in it.
+        let mut twice = SendError::new(
+            SendErrorKind::MessagingError,
+            r#"{"note":"1234567890","note":"nothing"}"#,
+        );
+        twice.without(&["1234567890"]);
+        assert_eq!(twice.message(), r#"{"note":"nothing"}"#);
+
+        let mut spelled = SendError::new(SendErrorKind::MessagingError, r#"{"n":123456789e1}"#);
+        spelled.without(&["123456789e1"]);
+        assert_eq!(spelled.message(), r#"{"n":1234567890.0}"#);
+
+        // A quote that says nothing of the token is kept as it came.
+        let mut kept = SendError::new(
+            SendErrorKind::MessagingError,
+            r#"{"error": {"code": 400, "message": {"nested": true}}}"#,
+        );
+        kept.without(&["1234567890"]);
+        assert_eq!(
+            kept.message(),
+            r#"{"error": {"code": 400, "message": {"nested": true}}}"#
+        );
+    }
+
 }
