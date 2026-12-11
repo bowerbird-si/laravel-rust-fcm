@@ -238,6 +238,9 @@ impl<T: Transport> Client<T> {
     /// Sends the message to its target: the `token`, the `topic` or the `condition` it names. PHP:
     /// `Messaging::send()`, which returns FCM's reply and throws the failure of the target.
     ///
+    /// What comes back is FCM's reply. When it quoted the access token, none of it does: what comes
+    /// back then is the package's own object, `{"withheld": "the reply quoted the access token"}`.
+    ///
     /// # Errors
     ///
     /// [`Error::MissingTarget`] when the message names none of the three; what the message cannot be prepared
