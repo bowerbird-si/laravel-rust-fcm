@@ -275,8 +275,9 @@ pub(crate) fn has_reason(errors: &Value, reason: &str) -> bool {
     })
 }
 
-/// Replaces the secret in every string of a value, the names of an object's members and the numbers
-/// included: a reply can quote a token anywhere, and a token can be digits.
+/// Replaces the secret in every string of a value, the names of an object's members included, and in a
+/// number, a boolean or a null that spells it: a reply can quote a token anywhere, and a token can be
+/// digits or a word. What is not a string becomes one.
 pub(crate) fn redact(value: &mut Value, secret: &str) {
     let muted = |text: &str| {
         if text.contains(secret) {
@@ -296,6 +297,16 @@ pub(crate) fn redact(value: &mut Value, secret: &str) {
                 *value = Value::String("[not shown]".to_owned());
             }
         }
+        Value::Bool(flag) => {
+            if if *flag { "true" } else { "false" }.contains(secret) {
+                *value = Value::String("[not shown]".to_owned());
+            }
+        }
+        Value::Null => {
+            if "null".contains(secret) {
+                *value = Value::String("[not shown]".to_owned());
+            }
+        }
         Value::Array(items) => items.iter_mut().for_each(|item| redact(item, secret)),
         Value::Object(fields) => {
             let redacted = fields
@@ -307,12 +318,16 @@ pub(crate) fn redact(value: &mut Value, secret: &str) {
                 .collect();
             *fields = redacted;
         }
-        _ => {}
     }
 }
 
-/// Whether a value holds any of the secrets: in a string, in a number, or in the name of a member.
-pub(crate) fn quotes(value: &Value, secrets: &[&str]) -> bool {
+/// Whether a value holds any of the secrets: in a string, in a number, in a boolean or a null, or in
+/// the name of a member. What is looked for is each secret as it was given, in one piece.
+///
+/// A caller that carries its own requests asks this of what it read with `read_reply`, for a send FCM
+/// took: a reply that quotes the token is not FCM's, and the client gives none of it back.
+#[must_use]
+pub fn quotes_token(value: &Value, secrets: &[&str]) -> bool {
     let held = |text: &str| {
         secrets
             .iter()
@@ -321,11 +336,12 @@ pub(crate) fn quotes(value: &Value, secrets: &[&str]) -> bool {
     match value {
         Value::String(text) => held(text),
         Value::Number(number) => held(&number.to_string()),
-        Value::Array(items) => items.iter().any(|item| quotes(item, secrets)),
+        Value::Bool(flag) => held(if *flag { "true" } else { "false" }),
+        Value::Null => held("null"),
+        Value::Array(items) => items.iter().any(|item| quotes_token(item, secrets)),
         Value::Object(fields) => fields
             .iter()
-            .any(|(name, field)| held(name) || quotes(field, secrets)),
-        _ => false,
+            .any(|(name, field)| held(name) || quotes_token(field, secrets)),
     }
 }
 
@@ -563,7 +579,10 @@ impl MulticastSendReport {
 mod tests {
     use serde_json::json;
 
-    use super::{MessageTarget, MulticastSendReport, SendError, SendErrorKind, SendReport, Value, quotes};
+    use super::{
+        MessageTarget, MulticastSendReport, SendError, SendErrorKind, SendReport, Value,
+        quotes_token,
+    };
 
     #[test]
     fn invalid_token_is_what_the_expression_matches() {
@@ -713,11 +732,11 @@ mod tests {
             failure.errors(),
             &json!({ "error": { "n": "[not shown]", "escaped": "[not shown]" } })
         );
-        assert!(quotes(
+        assert!(quotes_token(
             &json!({ "a": ["x", { "1234567890": false }] }),
             &["1234567890"]
         ));
-        assert!(!quotes(
+        assert!(!quotes_token(
             &json!({ "a": ["x", 12, false, Value::Null] }),
             &["1234567890"]
         ));
@@ -748,6 +767,16 @@ mod tests {
             kept.message(),
             r#"{"error": {"code": 400, "message": {"nested": true}}}"#
         );
+    }
+
+    #[test]
+    fn a_boolean_and_a_null_are_read_like_a_string() {
+        let mut failure = SendError::new(SendErrorKind::MessagingError, r#"{"a":true,"b":null}"#);
+        failure.without(&["true", "null"]);
+
+        assert_eq!(failure.message(), r#"{"a":"[not shown]","b":"[not shown]"}"#);
+        assert!(quotes_token(&json!([true, null]), &["null"]));
+        assert!(!quotes_token(&json!([true, null]), &["false"]));
     }
 
     #[test]

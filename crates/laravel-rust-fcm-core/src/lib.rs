@@ -53,6 +53,7 @@ pub use credentials::ServiceAccount;
 pub use error::Error;
 pub use message::{FcmMessage, MessageField};
 pub use notification::{Notification, NotificationField};
+pub use report::quotes_token;
 pub use report::{MessageTarget, MulticastSendReport, SendError, SendErrorKind, SendReport, TargetKind};
 pub use transport::{HttpRequest, HttpResponse, Transport, TransportError};
 

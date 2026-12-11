@@ -13,7 +13,8 @@ use crate::credentials::ServiceAccount;
 use crate::error::Error;
 use crate::message::FcmMessage;
 use crate::report::{
-    MessageTarget, MulticastSendReport, SendError, SendErrorKind, SendReport, TargetKind, has_reason, quotes,
+    MessageTarget, MulticastSendReport, SendError, SendErrorKind, SendReport, TargetKind, has_reason,
+    quotes_token,
 };
 use crate::token::{TokenCache, assertion};
 use crate::transport::{HttpRequest, HttpResponse, Transport, TransportError};
@@ -673,7 +674,7 @@ fn settle(
         let result = read_reply(reply.status, &reply.body)?;
         // What FCM sent back may quote the token. Then none of it is given back: FCM's own reply to a
         // send is a name, and one that echoes the token is not FCM's.
-        if quotes(&result, secrets) {
+        if quotes_token(&result, secrets) {
             return Ok(SendReport::withheld(target));
         }
 
