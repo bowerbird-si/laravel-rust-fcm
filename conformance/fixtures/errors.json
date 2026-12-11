@@ -470,6 +470,87 @@
             }
         },
         {
+            "id": "errors:send:403-sender-id-mismatch-untyped-detail",
+            "in": {
+                "op": "send",
+                "message": {
+                    "calls": [
+                        [
+                            "token",
+                            "token"
+                        ]
+                    ]
+                },
+                "reply": {
+                    "status": 403,
+                    "body": "{\"error\":{\"code\":403,\"message\":\"Permission denied on resource project conformance-synthetic-project.\",\"status\":\"PERMISSION_DENIED\",\"details\":[{\"errorCode\":\"SENDER_ID_MISMATCH\"}]}}"
+                }
+            },
+            "out": {
+                "throws": {
+                    "class": "Kreait\\Firebase\\Exception\\Messaging\\SenderIdMismatch",
+                    "message": "Permission denied on resource project conformance-synthetic-project.",
+                    "errors": {
+                        "error": {
+                            "code": 403,
+                            "message": "Permission denied on resource project conformance-synthetic-project.",
+                            "status": "PERMISSION_DENIED",
+                            "details": [
+                                {
+                                    "errorCode": "SENDER_ID_MISMATCH"
+                                }
+                            ]
+                        }
+                    },
+                    "retry_after_seconds": null
+                },
+                "requests": 1,
+                "token_requests": 1,
+                "events": []
+            }
+        },
+        {
+            "id": "errors:send:403-sender-id-mismatch-foreign-type",
+            "in": {
+                "op": "send",
+                "message": {
+                    "calls": [
+                        [
+                            "token",
+                            "token"
+                        ]
+                    ]
+                },
+                "reply": {
+                    "status": 403,
+                    "body": "{\"error\":{\"code\":403,\"message\":\"Permission denied on resource project conformance-synthetic-project.\",\"status\":\"PERMISSION_DENIED\",\"details\":[{\"@type\":\"type.googleapis.com/google.rpc.ErrorInfo\",\"errorCode\":\"SENDER_ID_MISMATCH\"}]}}"
+                }
+            },
+            "out": {
+                "throws": {
+                    "class": "Kreait\\Firebase\\Exception\\Messaging\\SenderIdMismatch",
+                    "message": "Permission denied on resource project conformance-synthetic-project.",
+                    "errors": {
+                        "error": {
+                            "code": 403,
+                            "message": "Permission denied on resource project conformance-synthetic-project.",
+                            "status": "PERMISSION_DENIED",
+                            "details": [
+                                {
+                                    "@type": "type.googleapis.com/google.rpc.ErrorInfo",
+                                    "errorCode": "SENDER_ID_MISMATCH"
+                                }
+                            ]
+                        }
+                    },
+                    "retry_after_seconds": null
+                },
+                "requests": 1,
+                "token_requests": 1,
+                "events": []
+            }
+        },
+        {
             "id": "errors:send:404",
             "in": {
                 "op": "send",

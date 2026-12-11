@@ -261,18 +261,32 @@ impl SendError {
     }
 }
 
-/// Whether FCM's reply names this reason among the details of its error, as it names `SENDER_ID_MISMATCH`
-/// and `UNREGISTERED`. Only a detail FCM types as its error counts, and the words of the message are
-/// not read.
+/// Whether FCM's reply names this reason in any object among the details of its error, whatever its
+/// type. PHP: `MessagingApiExceptionConverter::isSenderIdMismatch()`, which reads the code from any
+/// detail.
+pub(crate) fn names_reason(errors: &Value, reason: &str) -> bool {
+    errors
+        .pointer("/error/details")
+        .and_then(Value::as_array)
+        .is_some_and(|details| {
+            details
+                .iter()
+                .any(|detail| detail.get("errorCode").and_then(Value::as_str) == Some(reason))
+        })
+}
+
+/// Whether FCM's reply names this reason among the details of its error, as it names `UNREGISTERED`.
+/// Only a detail FCM types as its error counts, and the words of the message are not read.
 pub(crate) fn has_reason(errors: &Value, reason: &str) -> bool {
-    errors.pointer("/error/details").is_some_and(|details| {
-        details.as_array().is_some_and(|details| {
+    errors
+        .pointer("/error/details")
+        .and_then(Value::as_array)
+        .is_some_and(|details| {
             details.iter().any(|detail| {
                 detail.get("@type").and_then(Value::as_str) == Some(FCM_ERROR)
                     && detail.get("errorCode").and_then(Value::as_str) == Some(reason)
             })
         })
-    })
 }
 
 /// Replaces the secret in every string of a value, the names of an object's members included, and in a
@@ -580,8 +594,8 @@ mod tests {
     use serde_json::json;
 
     use super::{
-        MessageTarget, MulticastSendReport, SendError, SendErrorKind, SendReport, Value,
-        quotes_token,
+        MessageTarget, MulticastSendReport, SendError, SendErrorKind, SendReport, Value, has_reason,
+        names_reason, quotes_token,
     };
 
     #[test]
@@ -791,4 +805,11 @@ mod tests {
         assert_eq!(failure.message(), "[not shown] registration token");
     }
 
+    #[test]
+    fn a_reason_is_read_from_any_detail_for_php_and_from_a_typed_one_for_the_port() {
+        let untyped = json!({ "error": { "details": [{ "errorCode": "SENDER_ID_MISMATCH" }] } });
+
+        assert!(names_reason(&untyped, "SENDER_ID_MISMATCH"));
+        assert!(!has_reason(&untyped, "SENDER_ID_MISMATCH"));
+    }
 }

@@ -108,14 +108,14 @@
         "version": "6.2.0"
     },
     "format_version": 1,
-    "cases": 191,
+    "cases": 193,
     "groups": {
         "message.json": 44,
         "notification.json": 13,
         "channel.json": 16,
         "topic-channel.json": 23,
         "wire.json": 50,
-        "errors.json": 41,
+        "errors.json": 43,
         "token.json": 4
     }
 }

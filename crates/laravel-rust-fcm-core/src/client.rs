@@ -14,7 +14,7 @@ use crate::error::Error;
 use crate::message::FcmMessage;
 use crate::report::{
     MessageTarget, MulticastSendReport, SendError, SendErrorKind, SendReport, TargetKind, has_reason,
-    quotes_token,
+    names_reason, quotes_token,
 };
 use crate::token::{TokenCache, assertion};
 use crate::transport::{HttpRequest, HttpResponse, Transport, TransportError};
@@ -807,7 +807,7 @@ fn fcm_error(status: u16, reply: &HttpResponse, now: u64) -> SendError {
 
 /// PHP: `MessagingApiExceptionConverter::isSenderIdMismatch()`.
 fn sender_id_mismatch(errors: &Value, message: &str) -> bool {
-    let in_details = has_reason(errors, "SENDER_ID_MISMATCH");
+    let in_details = names_reason(errors, "SENDER_ID_MISMATCH");
 
     in_details || message.to_lowercase() == "senderid mismatch"
 }

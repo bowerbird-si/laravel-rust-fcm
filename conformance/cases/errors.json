@@ -77,6 +77,24 @@
             "reply": { "status": 403, "body": "{\"error\":{\"code\":403,\"message\":\"SenderId mismatch\",\"status\":\"PERMISSION_DENIED\"}}" }
         },
         {
+            "id": "errors:send:403-sender-id-mismatch-untyped-detail",
+            "op": "send",
+            "message": { "calls": [ [ "token", "token" ] ] },
+            "reply": {
+                "status": 403,
+                "body": "{\"error\":{\"code\":403,\"message\":\"Permission denied on resource project conformance-synthetic-project.\",\"status\":\"PERMISSION_DENIED\",\"details\":[{\"errorCode\":\"SENDER_ID_MISMATCH\"}]}}"
+            }
+        },
+        {
+            "id": "errors:send:403-sender-id-mismatch-foreign-type",
+            "op": "send",
+            "message": { "calls": [ [ "token", "token" ] ] },
+            "reply": {
+                "status": 403,
+                "body": "{\"error\":{\"code\":403,\"message\":\"Permission denied on resource project conformance-synthetic-project.\",\"status\":\"PERMISSION_DENIED\",\"details\":[{\"@type\":\"type.googleapis.com/google.rpc.ErrorInfo\",\"errorCode\":\"SENDER_ID_MISMATCH\"}]}}"
+            }
+        },
+        {
             "id": "errors:send:404",
             "op": "send",
             "message": { "calls": [ [ "token", "token" ] ] },
