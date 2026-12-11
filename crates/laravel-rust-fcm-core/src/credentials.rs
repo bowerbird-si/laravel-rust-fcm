@@ -163,7 +163,8 @@ fn parse_key(pem: &str) -> Result<rsa::PrivateKey, Error> {
     } else {
         return Err(invalid("its `private_key` is not a PEM key"));
     };
-    if key.size() < 256 {
+    // Counted in bits: a key of 2041 to 2047 rounds up to the 256 bytes a check of the size would take.
+    if key.n().bit_width() < 2048 {
         return Err(invalid("its `private_key` is smaller than 2048 bits"));
     }
 
@@ -274,5 +275,22 @@ mod tests {
             super::Error::InvalidCredentials("its `private_key` is not a PEM key")
         );
         assert!(!error.to_string().contains("not a key"));
+    }
+
+    #[test]
+    fn a_key_is_refused_below_2048_bits_however_it_rounds() {
+        // A synthetic key of 2046 bits, made for this test and belonging to no project. It rounds up
+        // to the 256 bytes a check of the key's size would take for 2048 bits.
+        const SMALL: &str = r#""-----BEGIN PRIVATE KEY-----\nMIIEuQIBADANBgkqhkiG9w0BAQEFAASCBKMwggSfAgEAAoIBADimEuj96U80TPW8\ngFQdDkLoclSMPRfaZjCvJl2vDLPVl4IjGZBmBNdtw79yce9l+4K4W3BQpBWfpjHC\nJyMGnSD+Zno4/vmG9uAQo1IZjcxU/wYMjR8HEEOlOGixb5X80T8ZF83XF+MbDDyU\nZ+rtV66eifZvU2bCO1gGF85Uy2G3FH+ptHGM76/NAJzCte+si+0b/WBnaKTqz+ss\naP43btOoOIhlrDmXXdveqJvuxFxkUBEzW37ZyaClOyVbwOGuS9aFYf3oG94wpTvX\ni1yHi6XEZWg3B0MhlQURUMHeGP9sWaSDW9QrJnuO/+athoBLn9/2YPt1E1CTlFDR\nWLvAnPMCAwEAAQKCAQAp+dV1VAB3sjd8t4sXyNfyeC+PusLiU/D5DjANp1JwR0sX\nIU8mEpJv12P/DpyiWh0+RcFrvjV32G7b3BQH/jScaCYjVuyIlZuFeI6snUbXK/w0\nzUQcw60nktvzp9cZetbKPJvI6SNII5izovxFtk0MlWmBdAiG0lIK7ajiOS7jXoWQ\nHN6Ub3roEagRPoi9SG4QZK0ZZzMyOYK8qhmjiz1mFGoU4IPwkDcc0P9okycWAxii\n2dcVBPvACUmrOfHX3gITrGJ33wlIf3CdtG+VAcacGhr5vldWl4bU2C5vqihTrMPm\nx85kugqueVyje7reSI5b4DXwmqLaBeM81dvMInfBAoGAerAlsxmPy3eIytCGIyWk\nMExyexKZHyQBH1TYZ7TaDv/WxP7LQFg+7Oj26OO1bJ8jWql06BIMOydT661ngBUj\nXOsXo8rFZX4jXBsmSDJ4DPUzblvd2JuuY/HEshtSeEATeSZ/NTqtTnji5o25irwv\n8ZGMQUCpiboYaI9krhQgXHECgYB2M+qeaOZcbZdSWBbcQV1/daxr7khaeHwuzJmp\nmbh2elQJ8Lkr83U51X/oUuaR1jrMRsMh5nit9gyMkFe2VflymHuTLprIeEbC7XJi\n5v+bt0HoAPyDHGbA9PCk+jE1k5OVdWICyr9J5/oB7+NNXtqi6CRsdX3OHYPMlq/g\nV0ZRowKBgEaSgH0PXRmK/tK7NA2Pn2xw7QFCZ3X0PfkJ0xmEfFJYc/AJKF0w5bFd\nKHo6UafTuoByLV840nRMYQeWTYztm9PdH1IGV5nT/v8CVvj8nvXFLfpzOZ9Zney7\nq4tQEBY/tXPg4xd5Uytqegpox6u4KFPqhyUZzuv8cgHjSeSgiyThAoGAbY1+pWUq\nJH46IsqcHXXDt2+T59DIZHmI90MQJF3h1oVYQIJIzVBu1LRpQSUcqAv7IPtwvYnD\nTdBfHyRk9wzGDoz+85HdSXIYe2/hdYMNYwA9aE8JumbnYW1jYDS2ySZHQd2ygk3x\nbwk+8O6qKDqCvzwTDiby+8blMghzZ6Tb+qsCgYAvn7HOikGYj9i6VGeFTn1f8f1p\ntdVzU6nolYbzQG6hcoAA7WCKh37hCOtyoHO0tavOUiYQ6rSA10W9kUZ9IiHRqbtj\nvFfBakBX+A9zpHKLcRfbsU/32Nf9MCogA1hFeu/cZQgbwfF7ScvRjuA2IvYTuanp\n00pVpnFW/ErGQKtaeQ==\n-----END PRIVATE KEY-----""#;
+        let fields = format!(
+            r#"{{"type":"service_account","project_id":"synthetic-project-123","client_email":"fcm@synthetic-project-123.iam.gserviceaccount.com","private_key":{SMALL}}}"#
+        );
+
+        assert_eq!(
+            ServiceAccount::from_json(&fields).err(),
+            Some(super::Error::InvalidCredentials(
+                "its `private_key` is smaller than 2048 bits"
+            ))
+        );
     }
 }
