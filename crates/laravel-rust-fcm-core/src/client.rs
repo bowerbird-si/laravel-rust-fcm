@@ -423,7 +423,7 @@ impl<T: Transport> Client<T> {
     /// early, or that was revoked. The token is forgotten, and each request that got the refusal is sent
     /// once more with the next token: FCM took nothing from the first attempt, so nothing is sent twice.
     ///
-    /// A `401` for the Apple or the web push credentials is not about the token ([`refuses_bearer`]):
+    /// A `401` for the Apple or the web push credentials is not about the token ([`refuses_token`]):
     /// the token stays and the refusal is reported. When the endpoint gives the same token again,
     /// nothing is sent twice, and that token is forgotten as well. A token refused again on the second
     /// attempt is forgotten too, and its refusal is reported.
@@ -437,7 +437,7 @@ impl<T: Transport> Client<T> {
         let refused: Vec<usize> = sent
             .iter()
             .enumerate()
-            .filter(|(_, reply)| matches!(reply, Ok(reply) if refuses_bearer(reply)))
+            .filter(|(_, reply)| matches!(reply, Ok(reply) if refuses_token(reply)))
             .map(|(index, _)| index)
             .collect();
         if refused.is_empty() {
@@ -461,7 +461,7 @@ impl<T: Transport> Client<T> {
         let answers = self.post(&again, &next, validate_only).await?;
         let refused_again = answers
             .iter()
-            .any(|answer| matches!(answer, Ok(reply) if refuses_bearer(reply)));
+            .any(|answer| matches!(answer, Ok(reply) if refuses_token(reply)));
         for (index, answer) in refused.into_iter().zip(answers) {
             sent[index] = answer;
         }
@@ -685,14 +685,26 @@ fn settle(
     Ok(SendReport::failure(target, failure))
 }
 
-/// Whether FCM's reply refuses the access token a request carried. FCM answers `401` for the Apple and
-/// the web push credentials as well, with the reason `THIRD_PARTY_AUTH_ERROR`: that one is not about
-/// the token, which stays.
-fn refuses_bearer(reply: &HttpResponse) -> bool {
-    reply.status == UNAUTHORIZED
-        && !serde_json::from_slice::<Value>(&reply.body)
-            .ok()
-            .is_some_and(|error| has_reason(&error, "THIRD_PARTY_AUTH_ERROR"))
+/// Whether FCM's reply refuses the access token a request carried: `401`, and not for the Apple or the
+/// web push credentials, which FCM answers `401` for as well with the reason `THIRD_PARTY_AUTH_ERROR`.
+/// That one is not about the token, which stays.
+///
+/// A body past the size cap is not read: the `401` is taken for a refusal of the token, so the token
+/// is asked for again and the request goes once more.
+///
+/// A caller that carries its own requests asks the token endpoint again when this holds.
+#[must_use]
+pub fn refuses_token(reply: &HttpResponse) -> bool {
+    if reply.status != UNAUTHORIZED {
+        return false;
+    }
+    if reply.body.len() > MAX_RESPONSE_BYTES {
+        return true;
+    }
+
+    !serde_json::from_slice::<Value>(&reply.body)
+        .ok()
+        .is_some_and(|error| has_reason(&error, "THIRD_PARTY_AUTH_ERROR"))
 }
 
 impl SendError {

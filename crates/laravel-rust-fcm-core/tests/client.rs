@@ -12,7 +12,7 @@ use std::time::Duration;
 use laravel_rust_fcm_core::{
     CONCURRENT_REQUESTS, Client, Error, FcmMessage, HttpRequest, HttpResponse, MAX_RESPONSE_BYTES,
     MAX_TOKEN_LIFETIME, Notification, SendError, SendErrorKind, TOKENS_PER_REQUEST, TargetKind, Transport,
-    TransportError, read_reply, read_token_reply, to_topic,
+    TransportError, read_reply, read_token_reply, refuses_token, to_topic,
 };
 use support::{Carrier, Reply, Script, TOKEN_URL, frozen_time, service_account};
 
@@ -851,6 +851,34 @@ fn only_a_detail_fcm_types_as_its_error_names_a_reason() {
             .with_errors(serde_json::json!({ "error": { "details": [typed] } }))
             .is_unregistered_token()
     );
+}
+
+#[test]
+fn a_refused_token_is_read_from_a_typed_reason_within_the_cap() {
+    let typed = r#"{"error":{"details":[{"@type":"type.googleapis.com/google.firebase.fcm.v1.FcmError","errorCode":"THIRD_PARTY_AUTH_ERROR"}]}}"#;
+    assert!(
+        !refuses_token(&HttpResponse::new(401, typed)),
+        "the Apple or the web push credentials, not the token"
+    );
+    assert!(refuses_token(&HttpResponse::new(
+        401,
+        r#"{"error":{"message":"Request had invalid authentication credentials."}}"#
+    )));
+    // Another service's detail does not hide a refusal.
+    assert!(refuses_token(&HttpResponse::new(
+        401,
+        r#"{"error":{"details":[{"@type":"type.googleapis.com/google.rpc.ErrorInfo","errorCode":"THIRD_PARTY_AUTH_ERROR"}]}}"#
+    )));
+    // A body past the cap is not read, and is taken for a refusal of the token.
+    let mut huge = String::from(&typed[..typed.len() - 2]);
+    huge.push_str(r#","padding":""#);
+    huge.push_str(&" ".repeat(MAX_RESPONSE_BYTES));
+    huge.push_str("\"}}");
+    assert!(
+        refuses_token(&HttpResponse::new(401, huge)),
+        "an unreadable 401 asks for another token"
+    );
+    assert!(!refuses_token(&HttpResponse::new(403, typed)));
 }
 
 /// A transport that gives one token, always, and lets the script answer FCM.

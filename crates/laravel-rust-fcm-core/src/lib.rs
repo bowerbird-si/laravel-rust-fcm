@@ -46,8 +46,8 @@ mod token;
 mod transport;
 
 pub use client::{
-    Client, Endpoints, is_loopback_endpoint, payload, read_reply, read_token_reply, target_of, to_token,
-    to_topic, validate,
+    Client, Endpoints, is_loopback_endpoint, payload, read_reply, read_token_reply, refuses_token, target_of,
+    to_token, to_topic, validate,
 };
 pub use credentials::ServiceAccount;
 pub use error::Error;
