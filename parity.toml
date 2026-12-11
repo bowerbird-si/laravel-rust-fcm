@@ -448,7 +448,7 @@ id = "topic-channel.send.route-wins"
 upstream = "$message->topic($topic), then send(): the message goes on the wire as it stands, a token or a condition its options name included, and FCM chooses the target"
 status = "diverged"
 core = false
-reason = "The topic a notifiable is routed to is the only target on the wire: `to_topic` leaves `token` and `condition` out of the message, and a `topic` of the options gives way to the route's. In PHP a producer of message options could put another target of the project on the wire."
+reason = "The topic a notifiable is routed to is the only target on the wire: `to_topic` leaves `token`, `condition` and `fid` out of the message, and a `topic` of the options gives way to the route's. In PHP a producer of message options could put another target of the project on the wire."
 tests = [
   "crates/laravel-rust-fcm-core/tests/client.rs::a_topic_send_goes_to_that_topic_whatever_the_message_names",
   "crates/laravel-rust-fcm/tests/safety.rs::the_topic_a_notifiable_is_routed_to_wins_over_the_message",
@@ -598,6 +598,8 @@ tests = [
   "conformance/fixtures/errors.json#errors:send:429-retry-after-date",
   "conformance/fixtures/errors.json#errors:send:502-html",
   "conformance/fixtures/errors.json#errors:send:503",
+  "crates/laravel-rust-fcm-core/tests/client.rs::a_json_reply_quoted_whole_does_not_repeat_the_token_in_any_spelling",
+  "crates/laravel-rust-fcm-core/tests/client.rs::a_success_that_quotes_the_token_is_not_given_back",
 ]
 
 [[ability]]
@@ -636,6 +638,7 @@ tests = [
   "crates/laravel-rust-fcm/tests/provider.rs::one_token_is_asked_for_and_kept_while_it_lasts",
   "conformance/fixtures/token.json#token:request",
   "conformance/fixtures/token.json#token:error-reply",
+  "crates/laravel-rust-fcm-core/tests/client.rs::a_clock_at_the_end_of_time_does_not_panic",
 ]
 
 [[ability]]
@@ -643,12 +646,14 @@ id = "client.auth.refused-token"
 upstream = "FCM's 401: the report says AuthenticationError, and the cached token is kept"
 status = "diverged"
 core = false
-reason = "A token FCM refused with `401`, and not for the Apple or the web push credentials, is forgotten and asked for again, and the request that got the refusal goes once more with the next token: one that expired early costs one request, and not the life of the sender. When the endpoint gives the same token again, or refuses the new one too, nothing is sent twice and no refused token is kept. A token is also kept for at most a day, and only when a request can carry it."
+reason = "A token FCM refused with `401`, and not for the Apple or the web push credentials, is dropped from the cache and asked for again, and the request that got the refusal goes once more with the next token the endpoint gives: one that expired early costs one request, and not the life of the sender. When the endpoint gives the same token again, or refuses the new one too, the request is not repeated and no refused token is kept. A token is also reused for at most a day, and only when a request can carry it."
 tests = [
   "crates/laravel-rust-fcm-core/tests/client.rs::a_token_fcm_refuses_is_forgotten_and_the_request_goes_once_more_with_the_next",
   "crates/laravel-rust-fcm-core/tests/client.rs::a_token_is_taken_only_when_a_request_can_carry_it",
   "crates/laravel-rust-fcm/tests/safety.rs::a_refused_token_costs_one_request_and_not_the_sender",
   "conformance/fixtures/errors.json#errors:send:401",
+  "crates/laravel-rust-fcm-core/tests/client.rs::a_401_for_the_apple_credentials_is_not_a_refused_token",
+  "crates/laravel-rust-fcm-core/tests/client.rs::a_refused_token_is_read_from_a_typed_reason_within_the_cap",
 ]
 
 [[ability]]
@@ -714,6 +719,7 @@ tests = [
   "crates/laravel-rust-fcm-core/tests/conformance.rs::fcm_failures_match_php",
   "crates/laravel-rust-fcm/tests/cookbook.rs::a_token_fcm_does_not_know_dispatches_an_event_and_the_send_succeeds",
   "conformance/fixtures/errors.json#errors:multicast:unknown-tokens",
+  "crates/laravel-rust-fcm-core/tests/client.rs::a_token_that_spells_a_reason_does_not_hide_it",
 ]
 
 [[ability]]
@@ -760,4 +766,5 @@ tests = [
   "crates/laravel-rust-fcm/tests/provider.rs::a_key_given_as_a_file_is_read_from_the_file",
   "crates/laravel-rust-fcm/tests/provider.rs::the_key_is_never_shown",
   "crates/laravel-rust-fcm/tests/provider.rs::in_production_the_application_does_not_boot_without_a_key",
+  "crates/laravel-rust-fcm/tests/provider.rs::a_key_that_cannot_be_read_is_not_repeated",
 ]

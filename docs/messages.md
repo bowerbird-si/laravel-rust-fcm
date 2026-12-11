@@ -54,7 +54,7 @@ The calls, and what they set:
 | `webpush(object)` | The web push options, under `webpush`. |
 | `using_client(name)` | The sender that sends it, when the application has more than one. See [Pick another sender](cookbook.md#pick-another-sender). |
 
-PHP's setters take `null` to empty a field. `clear` does that here: `message.clear(MessageField::Name)`, and `notification.clear(NotificationField::Title)` for a title, a body or an image. The data and the custom options are emptied with `data([])` and `custom(json!({}))`, as in PHP. PHP's `data(null)` and `custom(null)` throw, and have no counterpart.
+PHP's setters take `null` to empty a field. `clear` does that here: `message.clear(MessageField::Name)`, and `notification.clear(NotificationField::Title)` for a title, a body or an image. The data and the custom options are emptied with `clear(MessageField::Data)` and `custom(json!({}))`, as PHP's `data([])` and `custom([])` do. PHP's `data(null)` and `custom(null)` throw, and have no counterpart.
 
 The options of `android()`, `ios()` and `webpush()` are FCM's own fields, as [Google documents them](https://firebase.google.com/docs/reference/fcm/rest/v1/projects.messages). They take a `serde_json::Value`, so a struct of your own goes through `serde_json::to_value`:
 

@@ -193,13 +193,17 @@ Eighteen rows differ on purpose:
 - **The topic a notifiable is routed to is the only target on the wire.** PHP sets that topic on the
   message and sends the message as it stands, so a `token` or a `condition` the message's options name
   goes on the wire with it, and so does a `topic` of the options. The channel here leaves every other
-  target out, so a producer of message options cannot send elsewhere in the project.
+  target out, `fid` with them, so one target field is on the wire and a producer of message options
+  cannot send elsewhere in the project. What FCM makes of a message that names several targets is
+  FCM's, and this package does not say.
 - **Only a `2xx` is a success.** PHP's handler takes a `3xx` reply with a JSON body for one. This
   package reports a failure: its transport follows no redirect, so nothing was delivered.
-- **A token FCM refuses is forgotten.** PHP keeps the cached token after a `401`. This package asks for
-  another and sends the request once more with it, once; when the endpoint gives the same token again,
-  or refuses the new one too, nothing is sent twice and no refused token is kept. A `401` for the Apple
-  or the web push credentials is not about the token: it is reported, as in PHP. A token is kept for at
+- **A token FCM refuses is dropped from the cache.** PHP keeps the cached token after a `401`. This
+  package asks for another, and the request FCM refused goes once more with the next token the
+  endpoint gives: at most twice on the wire. When the endpoint gives the same token again, or refuses
+  the new one too, the request is not repeated and no refused token is kept. The package cannot tell a
+  token the endpoint gives again from a new one: the next send carries it. A `401` for the Apple or the
+  web push credentials is not about the token: it is reported, as in PHP. A token is reused for at
   most a day, and only when a request can carry it.
 - **`sendAll` sends only.** PHP's `sendAll($messages, $validateOnly)` can ask FCM whether it would
   take each message. `Client::send_all` sends them; `validate` asks for one message at a time.
@@ -212,8 +216,9 @@ Three things are shaped by Rust without being a row of their own:
   not compile.
 - **A list is not a map.** PHP has one type for both, so `data([0 => 'a', 1 => 'b'])` becomes a JSON
   list, which FCM refuses. Here such keys stay object keys: `{"0":"a","1":"b"}`.
-- **Sixteen requests at a time.** PHP puts every request of a multicast on the wire at once. This
-  package keeps sixteen in flight, in rounds of the 500 tokens of `FcmChannel::TOKENS_PER_REQUEST`.
+- **Sixteen requests at a time.** PHP hands the requests of a multicast to Guzzle's pool, 25 in flight
+  at once by default. This package keeps sixteen in flight, in rounds of the 500 tokens of
+  `FcmChannel::TOKENS_PER_REQUEST`.
 
 [Migrating from PHP](https://github.com/bowerbird-si/laravel-rust-fcm/blob/main/docs/migrating-from-php.md) maps every call.
 
@@ -246,7 +251,7 @@ The [configuration guide](https://github.com/bowerbird-si/laravel-rust-fcm/blob/
 <!-- /kit:compatibility -->
 
 <!-- kit:counts -->
-92 tests · 191 PHP fixtures · 4 fuzz targets (counted by `kit readme`)
+99 tests · 191 PHP fixtures · 4 fuzz targets (counted by `kit readme`)
 <!-- /kit:counts -->
 
 <!-- kit:related -->

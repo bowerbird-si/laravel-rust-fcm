@@ -16,7 +16,7 @@ text = "A token FCM refuses does not fail the send. It dispatches a Notification
 
 [[feature]]
 title = "Talks to FCM itself"
-text = "No SDK in between: the service account signs its assertion, the access token is cached until it nearly expires, and each request carries what the PHP pipeline sends to FCM."
+text = "No SDK in between: the service account signs its assertion, the access token is cached until it nearly expires, and each request carries what the PHP pipeline sends to FCM, except that it names one target."
 
 [[feature]]
 title = "The key stays a secret"

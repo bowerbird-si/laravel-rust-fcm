@@ -13,7 +13,8 @@ versioning rules: while the version is `0.x`, a minor release may break, a patch
   any transport. The client makes the service account's access token itself, keeps it until a minute
   before it expires and for at most a day, posts one request per target with the two APNs fields the
   PHP pipeline adds, and reads every failure of a target into a `SendReport`. A token FCM refuses
-  with `401` is forgotten and asked for again, and the request goes once more with the next one. The
+  with `401` is dropped and asked for again, and the request goes once more with the next token; a
+  `401` for the Apple or the web push credentials is only reported. The
   client covers the SDK's `send`, `sendMulticast`, `sendAll` and `validate`; `sendAll` sends only,
   where PHP's can also ask FCM without sending.
 - `laravel-rust-fcm`: the `FcmChannel` and `FcmTopicChannel` notification channels, the `fcm`

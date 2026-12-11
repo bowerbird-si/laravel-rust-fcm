@@ -4,9 +4,8 @@ Date: 2026-12-11
 
 ## Context
 
-FCM HTTP v1 has no batch request: the SDK sends one request per token. PHP's pool puts every request
-on the wire at once, five hundred for a list of five hundred tokens, in chunks of
-`FcmChannel::TOKENS_PER_REQUEST`.
+FCM HTTP v1 has no batch request: the SDK sends one request per token. PHP hands the requests of a
+round to Guzzle's pool, 25 in flight at once by default, in chunks of `FcmChannel::TOKENS_PER_REQUEST`.
 
 ## Decision
 

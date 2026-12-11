@@ -22,8 +22,8 @@ message.
 
 | Asset | Who may see it |
 | --- | --- |
-| The service-account key | Nobody. Not a log, not an error, not `Debug`. |
-| The access token | FCM, in the header of a send: over TLS, or in clear to an address that is `http` on loopback, never through a proxy. Not a log, not an error, not `Debug`. |
+| The service-account key | Nobody outside the process. Not a log, not an error, not `Debug`. |
+| The access token | FCM, in the header of a send: over TLS, or in clear to an address that is `http` on loopback, never through a proxy. And a transport the application supplies, which receives every request. Not a log, not an error, not `Debug` of the package. |
 | Device tokens | FCM and the application's records. They are identifiers, and personal data where a device is a person's. |
 
 ## Controls
@@ -65,19 +65,23 @@ message.
   with a character outside the bearer syntax of RFC 6750, or longer than 4 KiB. Two sends that start at
   the same moment can both find the cache empty and both ask; the endpoint answers both.
 - FCM's `401` can refuse the access token a request carried, and can be about the Apple or the web
-  push credentials instead. `refuses_bearer` tells them by the reason `THIRD_PARTY_AUTH_ERROR` in the
-  details of the error. For a refused token, the token is forgotten (`TokenCache::invalidate`) and the
-  request goes once more with the next one (`again_after_a_refused_token`): FCM reported not to have
-  taken the first attempt. It goes again only when the endpoint gives another token; when it gives the
-  same one, that one is forgotten and nothing is sent twice. A token refused again on the second
-  attempt is forgotten too. An idle sender that refused nothing keeps its token.
+  push credentials instead. `refuses_token` tells them by the reason `THIRD_PARTY_AUTH_ERROR`, in a
+  detail FCM types as its error; a `401` whose body is past the cap is not read and is taken for a
+  refusal of the token. For a refused token, the token is dropped (`TokenCache::invalidate`) and the
+  request goes once more with the next token the endpoint gives
+  (`again_after_a_refused_token`): FCM reported not to have taken the first attempt. So a request is
+  on the wire at most twice. When the endpoint gives the same token, that one is dropped too and the
+  request is not repeated. A token refused again on the second attempt is dropped too. The package
+  cannot tell a token the endpoint gives again from a new one: the next send carries it.
 - The token endpoint comes from the configuration and never from the key file: a file cannot decide
   where the signed assertion is posted.
 - The access token is a return value of `Client::access_token`, for a caller that carries its own
-  requests. The client never puts it anywhere else. `HttpRequest` and `HttpResponse` print no header,
-  by name or value, and no body: a request shows where it goes, without a user, a password, a query or
-  a fragment, and the lengths; a reply shows the status and the lengths
-  (`transport::tests::debug_shows_where_a_request_goes_and_nothing_of_what_it_carries`).
+  requests. The client puts it in the header of each send it makes, and nowhere else. `HttpRequest`
+  and `HttpResponse` print no header, by name or value, and no body: a request shows where it goes,
+  without a user, a password, a query or a fragment, and the lengths; a reply shows the status and
+  the lengths
+  (`transport::tests::debug_shows_where_a_request_goes_and_nothing_of_what_it_carries`). Their fields
+  are public, and a transport the application writes can read them.
 
 ### Requests
 
@@ -106,48 +110,61 @@ message.
 
 - The adapter reads a body in chunks up to 64 KiB and one byte more; past the cap the read stops, and
   the body is a buffer of 65,537 bytes. Every reader in the core refuses a body longer than 64 KiB: a
-  success and a token reply with `Error::InvalidResponse`, and a failure whose text is then not quoted.
+  success and a token reply with `Error::InvalidResponse`, a failure whose text is then not quoted,
+  and the reader of a `401`, which is not read.
 - A failure is read from the status and the body with `SendError::from_reply`. A body that is not JSON
-  gives its text as the message, up to the cap. The message and `errors()` do not repeat the access
-  tokens the requests carried: an occurrence is replaced by `[not shown]`, in the name of a member as
-  in its value (`SendError::without`, `a_failure_does_not_repeat_the_token_it_was_sent_with`). The
-  same is done for what came back for a success (`a_success_does_not_repeat_the_token_either`) and for
-  the words of a transport that failed (`what_the_transport_says_is_not_repeated_either`).
-- A `Retry-After` header that is not a number of seconds or an HTTP date is ignored; a number too
-  large for a `Duration`, a year outside 1970 to 9999, and an hour, minute or second that overflows are
-  ignored too (`retry_after_is_seconds_or_a_date`). The reader is lenient: a fractional or an
-  exponential number of seconds, an impossible date and trailing words are taken.
+  gives its text as the message, up to the cap; a `502` that is not JSON gives a fixed sentence, as
+  PHP's SDK answers. The message and `errors()` do not repeat the access tokens the requests carried:
+  an occurrence is replaced by `[not shown]`, in the name of a member as in its value, in a number as
+  in a string, and in a JSON escape as spelled out
+  (`SendError::without`, `a_failure_does_not_repeat_the_token_it_was_sent_with`,
+  `a_json_reply_quoted_whole_does_not_repeat_the_token_in_any_spelling`). The same is done for the
+  words of a transport that failed (`what_the_transport_says_is_not_repeated_either`). What came
+  back for a success is returned as it was, unless it quotes a token: then none of it is returned
+  (`a_success_that_quotes_the_token_is_not_given_back`).
+- A `Retry-After` header that is neither a number of seconds nor an HTTP date gives no wait. A number
+  too large for a `Duration`, a year outside 1970 to 9999, and an hour, minute or second that
+  overflows give no wait either (`retry_after_is_seconds_or_a_date`). The reader is lenient, as
+  PHP's: a fractional or an exponential number of seconds, an impossible date and trailing words are
+  taken.
 - A reply to a send is read as a success only from a `2xx`, as one JSON object or list (`read_reply`).
   A `3xx` is a failure. The adapter follows no redirect; the status alone cannot say what a server
   that is not FCM did with the request. PHP's handler takes a `3xx` with a JSON body for a success.
   Anything else fails the send, as the exception PHP throws for it.
 - The token endpoint's reply is read only from status 200, with an `access_token` a request can carry
   and an `expires_in` (`read_token_reply`). The endpoint's `error` and `error_description` are each cut
-  at 300 characters, without control characters, with the assertion left out of them (`read_token`).
+  at 300 characters, without control characters or line separators, with the assertion left out of
+  them (`read_token`).
 - The parsers are fuzzed; see [fuzzing](fuzzing.md).
 
 ### Targets
 
 - A message sent to device tokens goes to those tokens alone: `to_token` leaves the message's own
-  targets out, as PHP's `withChangedTarget()` does.
+  targets out, as PHP's `withChangedTarget()` does, and `fid` with them.
 - A message sent to the topic a notifiable is routed to goes to that topic alone: `to_topic` leaves
-  `token` and `condition` out and replaces `topic`. PHP sets the topic and sends the message as it
-  stands, so every target its options name is on the wire, and FCM chooses.
+  `token`, `condition` and `fid` out and replaces `topic`. FCM lists the four as mutually exclusive
+  targets. PHP sets the topic and sends the message as it stands, so every target its options name
+  is on the wire. What FCM does with several is not known here, and not claimed.
 - `is_unknown_token` is PHP's rule: any `404`, or a sender mismatch. `is_unregistered_token` holds only
-  for `404` with the reason `UNREGISTERED` in the details of FCM's error, and a report holds it only
-  for a device. A sender mismatch says the token belongs to another project: it is in order there, and
-  the configuration names the wrong sender. A listener that drops tokens goes by the second.
+  for `404` with the reason `UNREGISTERED` in a detail FCM types as its error, and a report holds it
+  only for a device. It is read in `with_errors`, from the reply as it arrived: a token that spells
+  the reason cannot hide it when the diagnostic is cleaned
+  (`a_token_that_spells_a_reason_does_not_hide_it`). A sender mismatch says the token belongs to
+  another project: it is in order there, and the configuration names the wrong sender. A listener
+  that drops tokens goes by the second.
 
 ### Failures
 
 - A refusal FCM reports for one target is a failure in that target's report. It never fails a
   multicast, and a channel turns it into a `NotificationFailed` event, as PHP's channel does.
-- Without an access token no request is made in that round: every target left in it fails with an
-  authentication error that says why. The next round of a multicast asks for a token again.
+- Without an access token no request to FCM is made in that round: every target left in it fails with
+  an authentication error that says why. The request for the token is made, and the next round of a
+  multicast asks again.
 - In production the application does not boot without a default sender that can be made from its key
-  file and the settings. That does not ask Google whether the key is good, and it does not read the
-  keys of the other senders: a send that names one fails with the reason. Elsewhere the application
-  boots, and a send fails with the reason instead of reaching for a key it does not have.
+  file and the settings. That does not ask Google whether the key is good. The key of every other
+  sender is read when the senders are made, at boot: a sender whose key could not be read is kept as
+  its error, and a send that names it fails with the reason. Elsewhere the application boots without
+  a default sender, and a send fails with the reason instead of reaching for a key it does not have.
 - The testing fake installs only with `APP_ENV=testing`: a fake sends nothing, so one left in a route
   would lose every notification.
 
@@ -188,6 +205,8 @@ These are the application's decisions, and the package cannot make them:
   testing assertion that fails prints every message the fake recorded.
 - A retry after a refused token is one more request on the wire, and the report says the token was
   refused only when FCM says so. The package believes FCM's `401`.
+- A token the endpoint gives again after refusing it is carried by the next send. The package drops
+  what it refused and cannot know a repeated token from a new one.
 - The package trusts an address that is `http` on loopback to be a local server. Another process on the
   same machine can listen there first, and would read the token.
 - The bound of sixteen requests is on one call, and a multicast holds a payload and a report for each
