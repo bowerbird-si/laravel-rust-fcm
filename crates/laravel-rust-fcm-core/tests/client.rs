@@ -261,7 +261,11 @@ async fn a_reply_that_cannot_be_read_fails_the_send() {
 
 #[tokio::test]
 async fn send_all_sends_each_message_to_its_own_target() {
-    let script = Script::new(vec![support::taken()]);
+    let refused = Reply::Response(HttpResponse::new(
+        403,
+        r#"{"error":{"code":403,"message":"Sender is not allowed","status":"PERMISSION_DENIED"}}"#,
+    ));
+    let script = Script::new(vec![support::taken(), refused, support::taken()]);
     let now = Arc::new(Mutex::new(1_000_000));
     let client = frozen_client(&script, now);
     let messages = [
@@ -303,6 +307,22 @@ async fn send_all_sends_each_message_to_its_own_target() {
     assert!(bodies[1].contains(r#""topic":"news""#));
     assert!(bodies[2].contains(r#""condition":"'a' in topics""#));
     assert!(!bodies[3].contains("\"token\"") && !bodies[3].contains("\"topic\""));
+
+    // Each outcome is its own target's: the topic was refused, the others were taken.
+    let taken = serde_json::json!({
+        "name": "projects/conformance-synthetic-project/messages/1234567890"
+    });
+    let items = report.items();
+    assert_eq!(items[0].result(), Some(&taken));
+    assert_eq!(items[1].result(), None);
+    assert_eq!(
+        items[1].error().map(SendError::kind),
+        Some(SendErrorKind::AuthenticationError)
+    );
+    assert_eq!(items[2].result(), Some(&taken));
+    assert_eq!(items[3].result(), Some(&taken));
+    assert_eq!(report.successes().count(), 3);
+    assert_eq!(report.failures().count(), 1);
 
     // `send()` refuses a message with no target before anything is sent.
     let sent = script.fcm_requests().len();
@@ -461,12 +481,13 @@ async fn a_token_fcm_keeps_refusing_is_reported_and_the_next_send_asks_again() {
         panic!("the failure is the report's")
     };
     assert_eq!(error.kind(), SendErrorKind::AuthenticationError);
-    // The endpoint gave the same token again, so the request was not repeated.
+    // The endpoint gave the same token again, so the request was not repeated. That token is refused
+    // as well, so it is not kept either: every send asks twice, once before the refusal and once after.
     assert_eq!(script.fcm_requests().len(), 1);
-    assert_eq!(script.token_requests(), 2, "the refused token was forgotten");
 
     client.send(&alert()).await.expect_err("refused again");
-    assert_eq!(script.token_requests(), 3, "nothing of it is kept");
+    assert_eq!(script.fcm_requests().len(), 2);
+    assert_eq!(script.token_requests(), 4, "nothing of a refused token is kept");
 }
 
 #[tokio::test]
@@ -592,6 +613,171 @@ async fn a_topic_send_goes_to_that_topic_whatever_the_message_names() {
         panic!("the failure is the report's")
     };
     assert_eq!(error.kind(), SendErrorKind::SenderIdMismatch);
+}
+
+#[tokio::test]
+async fn a_401_for_the_apple_credentials_is_not_a_refused_token() {
+    let refused = || {
+        Reply::Response(HttpResponse::new(
+            401,
+            r#"{"error":{"code":401,"message":"Auth error from APNS or Web Push Service","status":"UNAUTHENTICATED","details":[{"errorCode":"THIRD_PARTY_AUTH_ERROR"}]}}"#,
+        ))
+    };
+    let script = Script::new(vec![refused()]);
+    let client = frozen_client(&script, Arc::new(Mutex::new(1_000_000)));
+
+    let error = client.send(&alert()).await.expect_err("refused");
+    let Error::Messaging(error) = error else {
+        panic!("the failure is the report's")
+    };
+    assert_eq!(error.kind(), SendErrorKind::AuthenticationError);
+    // The token was not refused: it is neither asked for again nor sent twice.
+    assert_eq!(script.fcm_requests().len(), 1);
+    assert_eq!(script.token_requests(), 1);
+}
+
+#[tokio::test]
+async fn a_token_refused_again_is_reported_and_forgotten() {
+    let seen = Arc::new(Seen::default());
+    let client = Client::new(Refusing(Arc::clone(&seen)), service_account()).with_clock(frozen_time);
+
+    let error = client.send(&alert()).await.expect_err("refused");
+    let Error::Messaging(error) = error else {
+        panic!("the failure is the report's")
+    };
+    assert_eq!(error.kind(), SendErrorKind::AuthenticationError);
+    // Sent twice at most: once with each token.
+    assert_eq!(seen.fcm.lock().expect("the record is not poisoned").len(), 2);
+
+    // The second token was refused too: it is not kept, and the next send asks for two more.
+    client.send(&alert()).await.expect_err("refused again");
+    assert_eq!(seen.tokens.load(Ordering::SeqCst), 4, "no refused token is kept");
+}
+
+#[tokio::test]
+async fn a_success_does_not_repeat_the_token_either() {
+    let echoed = r#"{"name":"projects/synthetic/messages/1","echo":{"synthetic-access-token":"synthetic-access-token"}}"#;
+    let script = Script::new(vec![Reply::Response(HttpResponse::new(200, echoed))]);
+    let client = frozen_client(&script, Arc::new(Mutex::new(1_000_000)));
+
+    let reply = client.send(&alert()).await.expect("sent");
+
+    assert_eq!(reply["echo"]["[not shown]"], "[not shown]");
+    assert!(!reply.to_string().contains("synthetic-access-token"), "{reply}");
+}
+
+#[tokio::test]
+async fn what_the_transport_says_is_not_repeated_either() {
+    let first = Arc::new(Script::default());
+    let client = frozen_client(&first, Arc::new(Mutex::new(1_000_000)));
+    client.access_token().await.expect("a token");
+    let body = String::from_utf8_lossy(&first.requests.lock().expect("the record is not poisoned")[0].body)
+        .into_owned();
+    let assertion = body.split("assertion=").nth(1).expect("the assertion").to_owned();
+    let quoting = |text: &str| Reply::Failure(TransportError::Connect(format!("the proxy saw {text}")));
+
+    // A connection to FCM that broke: its words quote the token.
+    let script = Script::new(vec![quoting("synthetic-access-token")]);
+    let client = frozen_client(&script, Arc::new(Mutex::new(1_000_000)));
+    let report = client.send_multicast(&alert(), ["a"]).await.expect("a report");
+    let error = report.items()[0].error().expect("a failure");
+    assert_eq!(error.kind(), SendErrorKind::ApiConnectionFailed);
+    assert_eq!(
+        error.message(),
+        "Unable to connect to the API: the proxy saw [not shown]"
+    );
+
+    // A connection to the token endpoint that broke: its words quote the assertion.
+    let script = Arc::new(Script::default());
+    *script.token.lock().expect("the record is not poisoned") = Some(quoting(&assertion));
+    let client = frozen_client(&script, Arc::new(Mutex::new(1_000_000)));
+    let error = client.access_token().await.expect_err("no token");
+    assert_eq!(
+        error.to_string(),
+        "Unable to connect to the API: the proxy saw [not shown]"
+    );
+
+    // The public helper does the same for a caller that carries its own requests.
+    let plain = Error::Messaging(SendError::connection(format!("saw {assertion}"))).without(&[&assertion]);
+    assert_eq!(plain.to_string(), "saw [not shown]");
+}
+
+#[tokio::test]
+async fn a_round_is_the_500_tokens_of_the_constant() {
+    let script = Script::new(vec![support::taken()]);
+    let now = Arc::new(Mutex::new(1_000_000));
+    let arrived = Arc::new(AtomicUsize::new(0));
+    let endpoints = laravel_rust_fcm_core::Endpoints::new()
+        .with_token(TOKEN_URL)
+        .expect("a test endpoint");
+    let client = Client::with_endpoints(
+        Expiring {
+            script: Arc::clone(&script),
+            now: Arc::clone(&now),
+            arrived,
+        },
+        service_account(),
+        endpoints,
+    )
+    .with_clock(move || *now.lock().expect("the clock is not poisoned"));
+    let tokens: Vec<String> = (0..TOKENS_PER_REQUEST + 1)
+        .map(|index| format!("token-{index:04}"))
+        .collect();
+
+    // The token lives an hour, and the clock jumps an hour once the 500th request has arrived.
+    let report = client.send_multicast(&alert(), &tokens).await.expect("sent");
+
+    assert_eq!(report.successes().count(), tokens.len());
+    assert_eq!(script.fcm_requests().len(), tokens.len());
+    // The second round found the token expired, and asked for another.
+    assert_eq!(script.token_requests(), 2, "a round ends after 500 requests");
+}
+
+/// The script, with a clock that jumps an hour once the 500th request to FCM has arrived.
+#[derive(Clone)]
+struct Expiring {
+    script: Arc<Script>,
+    now: Arc<Mutex<u64>>,
+    arrived: Arc<AtomicUsize>,
+}
+
+impl Transport for Expiring {
+    async fn send(&self, request: HttpRequest) -> Result<HttpResponse, TransportError> {
+        if !request.url.starts_with(TOKEN_URL)
+            && self.arrived.fetch_add(1, Ordering::SeqCst) + 1 == TOKENS_PER_REQUEST
+        {
+            *self.now.lock().expect("the clock is not poisoned") += 3_600;
+        }
+
+        self.script.send(request).await
+    }
+}
+
+/// A transport that gives a different token every time it is asked, and answers FCM with `401` always.
+#[derive(Debug, Clone, Default)]
+struct Refusing(Arc<Seen>);
+
+impl Transport for Refusing {
+    async fn send(&self, request: HttpRequest) -> Result<HttpResponse, TransportError> {
+        if request.url == TOKEN_URL {
+            let number = self.0.tokens.fetch_add(1, Ordering::SeqCst);
+
+            return Ok(HttpResponse::new(
+                200,
+                format!(r#"{{"access_token":"synthetic-token-{number}","expires_in":3600}}"#),
+            ));
+        }
+        self.0
+            .fcm
+            .lock()
+            .expect("the record is not poisoned")
+            .push((String::new(), 401));
+
+        Ok(HttpResponse::new(
+            401,
+            r#"{"error":{"code":401,"message":"Request had invalid authentication credentials.","status":"UNAUTHENTICATED"}}"#,
+        ))
+    }
 }
 
 /// What the transport below saw.

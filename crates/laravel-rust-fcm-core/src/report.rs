@@ -180,7 +180,7 @@ impl SendError {
     /// sender mismatch. PHP: `SendReport::messageWasSentToUnknownToken()`.
     ///
     /// Any `404` counts, and a gateway or a wrong project answers `404` for every token at once. A
-    /// listener that drops tokens goes by [`is_unusable_token`](Self::is_unusable_token).
+    /// listener that drops tokens goes by [`is_unregistered_token`](Self::is_unregistered_token).
     #[must_use]
     pub fn is_unknown_token(&self) -> bool {
         matches!(
@@ -189,12 +189,15 @@ impl SendError {
         )
     }
 
-    /// Whether FCM spoke about the token itself, so that it is one to drop: it is not registered any
-    /// more (`404`, with the reason `UNREGISTERED`), or it belongs to another project.
+    /// Whether FCM said the device token is not registered any more, so that it is one to drop: `404`,
+    /// with the reason `UNREGISTERED` among the details of its error. The reason is read there and
+    /// never in the words of the message.
+    ///
+    /// A sender mismatch is not this: it says the token belongs to another project, which is the
+    /// configuration's to look at, and the token is in order for the project it belongs to.
     #[must_use]
-    pub fn is_unusable_token(&self) -> bool {
-        self.kind == SendErrorKind::SenderIdMismatch
-            || (self.kind == SendErrorKind::NotFound && has_reason(&self.errors, "UNREGISTERED"))
+    pub fn is_unregistered_token(&self) -> bool {
+        self.kind == SendErrorKind::NotFound && has_reason(&self.errors, "UNREGISTERED")
     }
 
     /// The same failure with every occurrence of each secret replaced by `[not shown]`: the message and
@@ -224,8 +227,8 @@ impl SendError {
 }
 
 /// Whether FCM's reply names this reason among the details of its error, as it names `SENDER_ID_MISMATCH`
-/// and `UNREGISTERED`.
-fn has_reason(errors: &Value, reason: &str) -> bool {
+/// and `UNREGISTERED`. The details are typed by FCM: the words of the message are not read.
+pub(crate) fn has_reason(errors: &Value, reason: &str) -> bool {
     errors.pointer("/error/details").is_some_and(|details| {
         details.as_array().is_some_and(|details| {
             details
@@ -235,16 +238,33 @@ fn has_reason(errors: &Value, reason: &str) -> bool {
     })
 }
 
-/// Replaces the secret in every string of a value.
-fn redact(value: &mut Value, secret: &str) {
+/// Replaces the secret in every string of a value, the names of an object's members included: a reply
+/// can quote a token anywhere.
+pub(crate) fn redact(value: &mut Value, secret: &str) {
+    let muted = |text: &str| {
+        if text.contains(secret) {
+            Some(text.replace(secret, "[not shown]"))
+        } else {
+            None
+        }
+    };
     match value {
         Value::String(text) => {
-            if text.contains(secret) {
-                *text = text.replace(secret, "[not shown]");
+            if let Some(quiet) = muted(text) {
+                *text = quiet;
             }
         }
         Value::Array(items) => items.iter_mut().for_each(|item| redact(item, secret)),
-        Value::Object(fields) => fields.values_mut().for_each(|field| redact(field, secret)),
+        Value::Object(fields) => {
+            let redacted = fields
+                .iter_mut()
+                .map(|(name, field)| {
+                    redact(field, secret);
+                    (muted(name).unwrap_or_else(|| name.clone()), field.clone())
+                })
+                .collect();
+            *fields = redacted;
+        }
         _ => {}
     }
 }
@@ -358,17 +378,18 @@ impl SendReport {
 
     /// Whether the token is not one to send to again, by PHP's rule. PHP:
     /// `SendReport::messageWasSentToUnknownToken()`. A listener that drops tokens goes by
-    /// [`was_sent_to_unusable_token`](Self::was_sent_to_unusable_token).
+    /// [`was_sent_to_unregistered_token`](Self::was_sent_to_unregistered_token).
     #[must_use]
     pub fn was_sent_to_unknown_token(&self) -> bool {
         self.error.as_ref().is_some_and(SendError::is_unknown_token)
     }
 
-    /// Whether FCM spoke about the token itself, so that it is one to drop: it is not registered any
-    /// more, or it belongs to another project.
+    /// Whether FCM said the device token is not registered any more, so that it is one to drop. A topic
+    /// and a condition are never dropped: the question is about a device.
     #[must_use]
-    pub fn was_sent_to_unusable_token(&self) -> bool {
-        self.error.as_ref().is_some_and(SendError::is_unusable_token)
+    pub fn was_sent_to_unregistered_token(&self) -> bool {
+        self.target.kind == TargetKind::Token
+            && self.error.as_ref().is_some_and(SendError::is_unregistered_token)
     }
 }
 
@@ -425,17 +446,16 @@ impl MulticastSendReport {
 
     /// The tokens FCM answered `404` for, or `403` for a sender mismatch. PHP:
     /// `MulticastSendReport::unknownTokens()`, whose rule takes any `404`. What is safe to drop is
-    /// [`unusable_tokens`](Self::unusable_tokens).
+    /// [`unregistered_tokens`](Self::unregistered_tokens).
     #[must_use]
     pub fn unknown_tokens(&self) -> Vec<&str> {
         self.tokens_of(SendReport::was_sent_to_unknown_token)
     }
 
-    /// The tokens FCM spoke about itself: the ones no longer registered, and the ones that belong to
-    /// another project.
+    /// The device tokens FCM said are not registered any more: the ones to drop.
     #[must_use]
-    pub fn unusable_tokens(&self) -> Vec<&str> {
-        self.tokens_of(SendReport::was_sent_to_unusable_token)
+    pub fn unregistered_tokens(&self) -> Vec<&str> {
+        self.tokens_of(SendReport::was_sent_to_unregistered_token)
     }
 
     /// The tokens FCM called invalid. PHP: `MulticastSendReport::invalidTokens()`.
@@ -457,7 +477,7 @@ impl MulticastSendReport {
 mod tests {
     use serde_json::json;
 
-    use super::{MulticastSendReport, SendError, SendErrorKind, SendReport};
+    use super::{MessageTarget, MulticastSendReport, SendError, SendErrorKind, SendReport};
 
     #[test]
     fn invalid_token_is_what_the_expression_matches() {
@@ -495,21 +515,23 @@ mod tests {
 
     #[test]
     fn a_report_sorts_its_tokens() {
-        let unregistered = json!({
+        let not_found = json!({
             "error": {
                 "code": 404,
                 "message": "Requested entity was not found.",
                 "status": "NOT_FOUND",
-                "details": [{ "errorCode": "UNREGISTERED" }],
             }
         });
+        let mut unregistered = not_found.clone();
+        unregistered["error"]["details"] = json!([{ "errorCode": "UNREGISTERED" }]);
         let report = MulticastSendReport::from_items(vec![
             SendReport::success("kept", json!({"name": "projects/p/messages/1"})),
             SendReport::failure(
                 "gone",
                 SendError::new(SendErrorKind::NotFound, "Requested entity was not found.")
-                    .with_errors(unregistered),
+                    .with_errors(unregistered.clone()),
             ),
+            // A token of another project: the configuration's to look at, not a token to drop.
             SendReport::failure(
                 "other",
                 SendError::new(SendErrorKind::SenderIdMismatch, "SenderId mismatch"),
@@ -524,28 +546,38 @@ mod tests {
             // A `404` that does not speak of the token: a gateway's, or a wrong project's.
             SendReport::failure(
                 "lost",
-                SendError::new(SendErrorKind::NotFound, "Requested entity was not found."),
+                SendError::new(SendErrorKind::NotFound, "Requested entity was not found.")
+                    .with_errors(not_found),
+            ),
+            // The same answer for a topic: there is no device to drop.
+            SendReport::failure(
+                MessageTarget::topic("news"),
+                SendError::new(SendErrorKind::NotFound, "Requested entity was not found.")
+                    .with_errors(unregistered),
             ),
         ]);
 
-        assert_eq!(report.count(), 5);
+        assert_eq!(report.count(), 6);
         assert!(report.has_failures());
         assert_eq!(report.successes().count(), 1);
-        assert_eq!(report.failures().count(), 4);
+        assert_eq!(report.failures().count(), 5);
         assert_eq!(report.valid_tokens(), ["kept"]);
-        // PHP's rule: any `404` makes a token unknown.
-        assert_eq!(report.unknown_tokens(), ["gone", "other", "lost"]);
-        // What FCM said of the token itself: `lost` is left out, for its `404` speaks of something else.
-        assert_eq!(report.unusable_tokens(), ["gone", "other"]);
+        // PHP's rule: any `404` makes a target unknown, a topic included.
+        assert_eq!(report.unknown_tokens(), ["gone", "other", "lost", "news"]);
+        // What FCM said of a device token: `gone` alone.
+        assert_eq!(report.unregistered_tokens(), ["gone"]);
         assert_eq!(report.invalid_tokens(), ["broken"]);
-        assert!(report.items()[1].was_sent_to_unknown_token());
-        assert!(report.items()[1].was_sent_to_unusable_token());
-        assert!(report.items()[4].was_sent_to_unknown_token());
-        assert!(!report.items()[4].was_sent_to_unusable_token());
+        for (index, unregistered) in [(1, true), (2, false), (4, false), (5, false)] {
+            assert!(report.items()[index].was_sent_to_unknown_token());
+            assert_eq!(
+                report.items()[index].was_sent_to_unregistered_token(),
+                unregistered,
+                "item {index}"
+            );
+        }
         assert!(report.items()[3].target_was_invalid());
         assert!(report.items()[3].message_was_invalid());
         assert!(!report.items()[3].was_sent_to_unknown_token());
-        assert!(!report.items()[3].was_sent_to_unusable_token());
     }
 
     #[test]
@@ -559,13 +591,20 @@ mod tests {
             "n": 1,
             "list": ["synthetic-access-token"],
         }));
+        // A member's name can quote the token as well as its value.
+        failure.errors["synthetic-access-token"] = json!("name");
 
         failure.without(&["synthetic-access-token", ""]);
 
         assert_eq!(failure.message(), "Bearer [not shown] is not allowed");
         assert_eq!(
             failure.errors(),
-            &json!({"echo": "[not shown]", "n": 1, "list": ["[not shown]"]})
+            &json!({
+                "echo": "[not shown]",
+                "n": 1,
+                "list": ["[not shown]"],
+                "[not shown]": "name",
+            })
         );
     }
 }

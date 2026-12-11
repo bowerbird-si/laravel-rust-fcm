@@ -116,7 +116,8 @@ pub fn message(spec: &Value) -> Option<FcmMessage> {
 /// One constructor argument or fluent call.
 fn apply(message: FcmMessage, method: &str, value: &Value) -> Option<FcmMessage> {
     // PHP's setters take `null` to empty a field: the port's `clear` is what does that here. A `null`
-    // given to `custom()` is kept, as PHP keeps it and then fails to write the message.
+    // given to `custom()` is kept, as PHP keeps it and then fails to write the message. PHP's `data()`
+    // and `notification()` throw on `null` before there is a message: the port cannot hold the call.
     if value.is_null() {
         return Some(match method {
             "custom" => message.custom(Value::Null),
@@ -124,11 +125,9 @@ fn apply(message: FcmMessage, method: &str, value: &Value) -> Option<FcmMessage>
             "token" => message.clear(MessageField::Token),
             "topic" => message.clear(MessageField::Topic),
             "condition" => message.clear(MessageField::Condition),
-            "data" => message.clear(MessageField::Data),
             "android" => message.clear(MessageField::Android),
             "ios" => message.clear(MessageField::Ios),
-            // PHP's `notification()` takes no `null`: it throws before it has a message.
-            "notification" => return None,
+            "data" | "notification" => return None,
             other => panic!("a case empties {other:?}"),
         });
     }

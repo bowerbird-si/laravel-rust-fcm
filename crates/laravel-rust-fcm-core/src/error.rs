@@ -79,21 +79,26 @@ pub enum Error {
 }
 
 impl Error {
-    /// The same error with every occurrence of each secret replaced by `[not shown]`. A message about
-    /// the token endpoint is made with it: the endpoint may quote the assertion back.
+    /// The same error with every occurrence of each secret replaced by `[not shown]`, in the message
+    /// about the token endpoint and in the failure of a target. A caller that carries its own requests
+    /// makes an error with it: a reply may quote the assertion or the token back. The client does it
+    /// itself for the sends it makes.
     #[must_use]
     pub fn without(mut self, secrets: &[&str]) -> Self {
-        if let Self::TokenRequest {
-            error, description, ..
-        } = &mut self
-        {
-            for text in [error, description] {
-                for secret in secrets.iter().filter(|secret| !secret.is_empty()) {
-                    if text.contains(secret) {
-                        *text = text.replace(secret, "[not shown]");
+        match &mut self {
+            Self::TokenRequest {
+                error, description, ..
+            } => {
+                for text in [error, description] {
+                    for secret in secrets.iter().filter(|secret| !secret.is_empty()) {
+                        if text.contains(secret) {
+                            *text = text.replace(secret, "[not shown]");
+                        }
                     }
                 }
             }
+            Self::Messaging(failure) => failure.without(secrets),
+            _ => {}
         }
 
         self

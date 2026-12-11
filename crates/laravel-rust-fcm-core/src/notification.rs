@@ -114,11 +114,15 @@ mod tests {
         let notification = Notification::new()
             .title("title")
             .body("body")
+            .image("image")
             .clear(super::NotificationField::Title);
 
-        assert_eq!(notification.to_value(), json!({"body": "body"}));
+        assert_eq!(notification.to_value(), json!({"body": "body", "image": "image"}));
         assert_eq!(
-            notification.clear(super::NotificationField::Body).to_value(),
+            notification
+                .clear(super::NotificationField::Body)
+                .clear(super::NotificationField::Image)
+                .to_value(),
             json!({})
         );
     }

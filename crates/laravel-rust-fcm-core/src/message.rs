@@ -73,10 +73,6 @@ pub enum MessageField {
     Topic,
     /// `condition`.
     Condition,
-    /// `data`.
-    Data,
-    /// Every custom option.
-    Custom,
     /// `notification`.
     Notification,
     /// The Android options, `android`.
@@ -185,8 +181,10 @@ impl FcmMessage {
         self
     }
 
-    /// Empties a field. PHP's `name()`, `token()`, `topic()`, `condition()`, `data()`, `custom()`,
-    /// `android()` and `ios()` take `null` for that; the setters here take a value.
+    /// Empties a field. PHP's `name()`, `token()`, `topic()`, `condition()`, `android()` and `ios()`
+    /// take `null` for that; the setters here take a value. The data and the custom options are
+    /// emptied with [`data`](Self::data) and [`custom`](Self::custom) given nothing, as PHP's
+    /// `data([])` and `custom([])` empty them.
     #[must_use]
     pub fn clear(mut self, field: MessageField) -> Self {
         match field {
@@ -194,8 +192,6 @@ impl FcmMessage {
             MessageField::Token => self.token = None,
             MessageField::Topic => self.topic = None,
             MessageField::Condition => self.condition = None,
-            MessageField::Data => self.data = Map::new(),
-            MessageField::Custom => self.custom = Value::Object(Map::new()),
             MessageField::Notification => self.notification = None,
             MessageField::Android => self = self.option("android", Value::Null),
             MessageField::Ios => self = self.option("apns", Value::Null),
@@ -375,23 +371,28 @@ mod tests {
             .token("token")
             .topic("topic")
             .condition("condition")
-            .data([("a", "b")])
             .notification(crate::Notification::new().title("title"))
             .android(json!({ "priority": "high" }))
-            .ios(json!({ "a": 1 }));
+            .ios(json!({ "a": 1 }))
+            .webpush(json!({ "b": 2 }));
 
         let message = message
             .clear(MessageField::Name)
             .clear(MessageField::Topic)
             .clear(MessageField::Condition)
-            .clear(MessageField::Data)
             .clear(MessageField::Android);
         assert_eq!(
             message.to_value(),
-            Ok(json!({"token": "token", "notification": {"title": "title"}, "apns": {"a": 1}}))
+            Ok(json!({
+                "token": "token",
+                "notification": {"title": "title"},
+                "apns": {"a": 1},
+                "webpush": {"b": 2},
+            }))
         );
 
-        let message = message.clear(MessageField::Custom);
+        // An option set before is emptied too.
+        let message = message.clear(MessageField::Ios).clear(MessageField::Webpush);
         assert_eq!(
             message.to_value(),
             Ok(json!({"token": "token", "notification": {"title": "title"}}))

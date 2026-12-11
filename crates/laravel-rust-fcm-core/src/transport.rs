@@ -1,10 +1,12 @@
 //! Carrying a request to FCM and its reply back.
 
+use url::Url;
+
 /// One request of the client: a `POST` with its headers and its body.
 ///
 /// The headers carry the access token, and the body of a token request the signed assertion, so
-/// [`Debug`](std::fmt::Debug) shows neither: the URL, the names of the headers and the length of the
-/// body.
+/// [`Debug`](std::fmt::Debug) shows neither: where the request goes, without a user, a password, a
+/// query or a fragment; how many headers it has; and the length of the body.
 #[derive(Clone, PartialEq, Eq)]
 pub struct HttpRequest {
     /// The URL the request is posted to.
@@ -18,12 +20,22 @@ pub struct HttpRequest {
 
 impl std::fmt::Debug for HttpRequest {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        // An address built by hand may hold a password or a query, and a header's name anything: only
+        // where the request goes is shown, and of the rest only counts.
+        let place = Url::parse(&self.url).map_or_else(
+            |_| String::from("<not a URL>"),
+            |url| {
+                let authority = match (url.host_str(), url.port()) {
+                    (Some(host), Some(port)) => format!("{host}:{port}"),
+                    (Some(host), None) => host.to_owned(),
+                    _ => String::from("<no host>"),
+                };
+                format!("{}://{}{}", url.scheme(), authority, url.path())
+            },
+        );
         f.debug_struct("HttpRequest")
-            .field("url", &self.url)
-            .field(
-                "headers",
-                &self.headers.iter().map(|(name, _)| name).collect::<Vec<_>>(),
-            )
+            .field("url", &place)
+            .field("headers", &self.headers.len())
             .field("body", &format_args!("{} bytes", self.body.len()))
             .finish()
     }
@@ -50,8 +62,8 @@ impl HttpRequest {
 
 /// One reply, read to its end.
 ///
-/// [`Debug`](std::fmt::Debug) shows the status, the names of the headers and the length of the body:
-/// the reply of the token endpoint holds the access token.
+/// [`Debug`](std::fmt::Debug) shows the status, how many headers there are and the length of the
+/// body: the reply of the token endpoint holds the access token, and a peer may say anything.
 #[derive(Clone, PartialEq, Eq)]
 pub struct HttpResponse {
     /// The status code.
@@ -66,10 +78,7 @@ impl std::fmt::Debug for HttpResponse {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("HttpResponse")
             .field("status", &self.status)
-            .field(
-                "headers",
-                &self.headers.iter().map(|(name, _)| name).collect::<Vec<_>>(),
-            )
+            .field("headers", &self.headers.len())
             .field("body", &format_args!("{} bytes", self.body.len()))
             .finish()
     }
@@ -152,27 +161,29 @@ mod tests {
     }
 
     #[test]
-    fn debug_shows_no_header_value_and_no_body() {
-        let request = HttpRequest::post(
-            "https://fcm.example/v1/".to_owned(),
-            "application/json",
-            b"{}".to_vec(),
-        )
-        .bearer("synthetic-access-token");
+    fn debug_shows_where_a_request_goes_and_nothing_of_what_it_carries() {
+        // An address built by hand, with a password and a query.
+        let request = HttpRequest {
+            url: "https://user:SYNTHETIC-PASSWORD@fcm.example/v1/?SYNTHETIC-QUERY=1".to_owned(),
+            headers: vec![(
+                "x-synthetic-access-token".to_owned(),
+                "Bearer synthetic-access-token".to_owned(),
+            )],
+            body: b"{}".to_vec(),
+        };
         let shown = format!("{request:?}");
-        assert!(
-            shown.starts_with("HttpRequest { url: \"https://fcm.example/v1/\""),
-            "{shown}"
-        );
-        assert!(shown.contains(r#""authorization""#), "{shown}");
+        assert!(shown.contains("url: \"https://fcm.example/v1/\""), "{shown}");
+        assert!(shown.contains("headers: 1"), "{shown}");
         assert!(shown.contains("2 bytes"), "{shown}");
-        assert!(!shown.contains("synthetic-access-token"), "{shown}");
+        assert!(!shown.contains("SYNTHETIC"), "{shown}");
+        assert!(!shown.contains("synthetic"), "{shown}");
 
+        // A peer may say anything, in the name of a header as well.
         let reply = HttpResponse::new(200, r#"{"access_token":"synthetic-access-token"}"#)
-            .with_header("content-type", "application/json");
+            .with_header("x-synthetic-access-token", "value");
         let shown = format!("{reply:?}");
         assert!(shown.contains("status: 200"), "{shown}");
-        assert!(shown.contains(r#""content-type""#), "{shown}");
-        assert!(!shown.contains("synthetic-access-token"), "{shown}");
+        assert!(shown.contains("headers: 1"), "{shown}");
+        assert!(!shown.contains("synthetic"), "{shown}");
     }
 }

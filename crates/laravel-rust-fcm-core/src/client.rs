@@ -12,7 +12,9 @@ use crate::apns::{set_content_available, set_push_type};
 use crate::credentials::ServiceAccount;
 use crate::error::Error;
 use crate::message::FcmMessage;
-use crate::report::{MessageTarget, MulticastSendReport, SendError, SendErrorKind, SendReport, TargetKind};
+use crate::report::{
+    MessageTarget, MulticastSendReport, SendError, SendErrorKind, SendReport, TargetKind, has_reason, redact,
+};
 use crate::token::{TokenCache, assertion};
 use crate::transport::{HttpRequest, HttpResponse, Transport, TransportError};
 use crate::{
@@ -327,11 +329,16 @@ impl<T: Transport> Client<T> {
         }
 
         let (request, assertion) = self.token_request()?;
-        let reply = self
-            .transport
-            .send(request)
-            .await
-            .map_err(|error| Error::Messaging(SendError::connection(unreachable(&error))))?;
+        let reply = match self.transport.send(request).await {
+            Ok(reply) => reply,
+            Err(error) => {
+                // The transport's words may quote the assertion they carried.
+                let mut failure = SendError::connection(unreachable(&error));
+                failure.without(&[&assertion]);
+
+                return Err(Error::Messaging(failure));
+            }
+        };
         // What the endpoint says may quote the assertion back.
         let (token, expires_in) = read_token(reply.status, &reply.body, &[&assertion])?;
         self.token
@@ -383,8 +390,9 @@ impl<T: Transport> Client<T> {
             let token = match self.access_token().await {
                 Ok(token) => token,
                 Err(error) => {
-                    // No token means no request. Every target left fails the way PHP's reports do when its
-                    // middleware could not fetch a token: with an authentication error.
+                    // No token means no request. Every target left in this round fails the way PHP's
+                    // reports do when its middleware could not fetch a token: with an authentication
+                    // error. The next round asks for a token again.
                     let failure = SendError::new(
                         SendErrorKind::AuthenticationError,
                         format!("Unable to fetch an access token: {error}"),
@@ -411,10 +419,14 @@ impl<T: Transport> Client<T> {
         Ok(reports)
     }
 
-    /// FCM answers [`UNAUTHORIZED`] when it refuses the token a request carried: one that expired early,
-    /// or that was revoked. The token is forgotten, and each request that got the refusal is sent once
-    /// more with the next token: FCM took nothing from the first attempt, so nothing is sent twice. What
-    /// is refused again, and every request when no other token can be had, keeps its refusal.
+    /// FCM answers [`UNAUTHORIZED`] when it refuses the access token a request carried: one that expired
+    /// early, or that was revoked. The token is forgotten, and each request that got the refusal is sent
+    /// once more with the next token: FCM took nothing from the first attempt, so nothing is sent twice.
+    ///
+    /// A `401` for the Apple or the web push credentials is not about the token ([`refuses_bearer`]):
+    /// the token stays and the refusal is reported. When the endpoint gives the same token again,
+    /// nothing is sent twice, and that token is forgotten as well. A token refused again on the second
+    /// attempt is forgotten too, and its refusal is reported.
     async fn again_after_a_refused_token(
         &self,
         batch: &[(Value, MessageTarget)],
@@ -425,7 +437,7 @@ impl<T: Transport> Client<T> {
         let refused: Vec<usize> = sent
             .iter()
             .enumerate()
-            .filter(|(_, reply)| matches!(reply, Ok(reply) if reply.status == UNAUTHORIZED))
+            .filter(|(_, reply)| matches!(reply, Ok(reply) if refuses_bearer(reply)))
             .map(|(index, _)| index)
             .collect();
         if refused.is_empty() {
@@ -437,6 +449,9 @@ impl<T: Transport> Client<T> {
             return Ok(None);
         };
         if next == token {
+            // The endpoint stands by the token FCM refused: it is not kept.
+            self.token.invalidate(&next);
+
             return Ok(None);
         }
         let again = refused
@@ -444,8 +459,14 @@ impl<T: Transport> Client<T> {
             .map(|&index| batch[index].clone())
             .collect::<Vec<_>>();
         let answers = self.post(&again, &next, validate_only).await?;
+        let refused_again = answers
+            .iter()
+            .any(|answer| matches!(answer, Ok(reply) if refuses_bearer(reply)));
         for (index, answer) in refused.into_iter().zip(answers) {
             sent[index] = answer;
+        }
+        if refused_again {
+            self.token.invalidate(&next);
         }
 
         Ok(Some(next))
@@ -636,25 +657,39 @@ fn settle(
     let reply = match reply {
         Ok(reply) => reply,
         Err(error) => {
-            return Ok(SendReport::failure(
-                target,
-                SendError::connection(unreachable(&error)),
-            ));
+            // The transport's words may quote what the request carried.
+            let mut failure = SendError::connection(unreachable(&error));
+            failure.without(secrets);
+
+            return Ok(SendReport::failure(target, failure));
         }
     };
     // Only a `2xx` says FCM took the message. A `3xx` is a failure as well: the transport follows no
     // redirect, so nothing was delivered.
     if (200..300).contains(&reply.status) {
-        return Ok(SendReport::success(
-            target,
-            read_reply(reply.status, &reply.body)?,
-        ));
+        let mut result = read_reply(reply.status, &reply.body)?;
+        // What FCM sent back may quote the token.
+        for secret in secrets.iter().filter(|secret| !secret.is_empty()) {
+            redact(&mut result, secret);
+        }
+
+        return Ok(SendReport::success(target, result));
     }
 
     let mut failure = SendError::from_reply(reply.status, &reply, now);
     failure.without(secrets);
 
     Ok(SendReport::failure(target, failure))
+}
+
+/// Whether FCM's reply refuses the access token a request carried. FCM answers `401` for the Apple and
+/// the web push credentials as well, with the reason `THIRD_PARTY_AUTH_ERROR`: that one is not about
+/// the token, which stays.
+fn refuses_bearer(reply: &HttpResponse) -> bool {
+    reply.status == UNAUTHORIZED
+        && !serde_json::from_slice::<Value>(&reply.body)
+            .ok()
+            .is_some_and(|error| has_reason(&error, "THIRD_PARTY_AUTH_ERROR"))
 }
 
 impl SendError {
@@ -755,13 +790,7 @@ fn fcm_error(status: u16, reply: &HttpResponse, now: u64) -> SendError {
 
 /// PHP: `MessagingApiExceptionConverter::isSenderIdMismatch()`.
 fn sender_id_mismatch(errors: &Value, message: &str) -> bool {
-    let in_details = errors.pointer("/error/details").is_some_and(|details| {
-        details.as_array().is_some_and(|details| {
-            details
-                .iter()
-                .any(|detail| detail.get("errorCode").and_then(Value::as_str) == Some("SENDER_ID_MISMATCH"))
-        })
-    });
+    let in_details = has_reason(errors, "SENDER_ID_MISMATCH");
 
     in_details || message.to_lowercase() == "senderid mismatch"
 }
@@ -871,7 +900,10 @@ fn read_token(status: u16, body: &[u8], secrets: &[&str]) -> Result<(String, u64
                 text = text.replace(secret, "[not shown]");
             }
         }
-        text.chars().take(300).collect::<String>()
+        text.chars()
+            .map(|character| if character.is_control() { ' ' } else { character })
+            .take(300)
+            .collect::<String>()
     };
     if status != 200 {
         let (error, description) = match json.as_ref().and_then(Value::as_object) {
