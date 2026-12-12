@@ -159,7 +159,10 @@ fuzz_target!(|input: &[u8]| {
             !serde_json::to_string(quiet.errors()).is_ok_and(|written| written.contains(secret)),
             "the token is in the reply's JSON as it is written"
         );
-        if !error.message().contains(secret) {
+        let message_quotes_secret = error.message().contains(secret)
+            || json.as_ref().is_some_and(|value| quotes_token(value, &[secret]))
+            || decoded_json_string_contains(error.message(), secret);
+        if !message_quotes_secret {
             assert_eq!(
                 quiet.message(),
                 error.message(),
@@ -309,4 +312,32 @@ fn check_settlement(reply: HttpResponse, expected: Option<&Value>) {
             assert!(matches!(report, Err(Error::InvalidResponse(..))));
         }
     });
+}
+
+fn decoded_json_string_contains(text: &str, secret: &str) -> bool {
+    let bytes = text.as_bytes();
+    let mut at = 0;
+    while at < bytes.len() {
+        if bytes[at] == b'"' {
+            let mut index = at + 1;
+            while index < bytes.len() {
+                match bytes[index] {
+                    b'"' => {
+                        if let Ok(Value::String(decoded)) =
+                            serde_json::from_str::<Value>(&text[at..=index])
+                            && decoded.contains(secret)
+                        {
+                            return true;
+                        }
+                        at = index;
+                        break;
+                    }
+                    b'\\' => index += 2,
+                    _ => index += 1,
+                }
+            }
+        }
+        at += 1;
+    }
+    false
 }

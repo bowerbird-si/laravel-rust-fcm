@@ -6,7 +6,7 @@ Where the secrets go, what the package checks, and what the application still ha
 
 | Asset | What it is | Who may see it |
 | --- | --- | --- |
-| The service account’s `private_key` field | The private key signs the request for an access token. Whoever holds it can send messages as the project. The package keeps this field out of logs, errors and `Debug`. |
+| The service account’s `private_key` field | The private key signs the request for an access token. Whoever holds it can send messages as the project. | Only this process. The package keeps this field out of logs, errors and `Debug`. |
 | The access token | What the key is exchanged for. It lets the holder send messages for about an hour. | FCM, in the header of each send. Over TLS, except to an address that is `http` on a loopback address, where it is in clear. A transport the application supplies receives every request, token included. The package's own errors and `Debug` output never hold it. |
 | Device tokens | Which devices receive messages. They are identifiers, and personal data where a device is a person's. | FCM, and the application's own records. |
 

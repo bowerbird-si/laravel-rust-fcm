@@ -271,7 +271,7 @@ impl SendError {
         if let Some(quiet) = quiet_text(&self.message, &secrets) {
             self.message = quiet;
         } else {
-            self.message = redact_text(&self.message, &secrets);
+            self.message = redact_malformed_text(&self.message, &secrets);
         }
         redact(&mut self.errors, &secrets);
     }
@@ -363,8 +363,8 @@ fn spells(text: &str, secret: &str) -> bool {
             && Value::String(text.to_owned()).to_string().contains(secret))
 }
 
-/// Preserve members with safe names, then assign unique names to redacted members. Use suffixes
-/// made up of a character absent from all secrets, so a suffix cannot reintroduce a match.
+/// Preserve members with safe names, then assign unique bounded-length names to redacted members.
+/// Use characters absent from all secrets so no suffix can reintroduce a match.
 fn redact_object(fields: &mut serde_json::Map<String, Value>, secrets: &[&str]) {
     let mut renamed = Vec::new();
     for (name, mut value) in std::mem::take(fields) {
@@ -375,24 +375,45 @@ fn redact_object(fields: &mut serde_json::Map<String, Value>, secrets: &[&str]) 
             fields.insert(name, value);
         }
     }
-    let mut suffix = None;
-    for (mut name, value) in renamed {
-        if fields.contains_key(&name) {
-            let suffix = *suffix.get_or_insert_with(|| {
-                ('~'..=char::MAX).find(|character| {
+    let mut alphabet = None;
+    let mut counter: usize = 0;
+    for (name, value) in renamed {
+        if !fields.contains_key(&name) {
+            fields.insert(name, value);
+            continue;
+        }
+        let Some((sep, zero, one)) = *alphabet.get_or_insert_with(|| {
+            let mut chars = ('~'..='~')
+                .chain('0'..='9')
+                .chain('a'..='z')
+                .chain('\u{00a1}'..=char::MAX)
+                .filter(|character| {
                     !character.is_control() && !secrets.iter().any(|s| s.contains(*character))
-                })
-            });
-            if let Some(suffix) = suffix {
-                while fields.contains_key(&name) {
-                    name.push(suffix);
-                }
-            } else {
-                // All Unicode characters occurred in the supplied secrets.
-                continue;
+                });
+            Some((chars.next()?, chars.next()?, chars.next()?))
+        }) else {
+            // Fewer than three non-control Unicode characters remain outside the supplied secrets.
+            continue;
+        };
+        let mut candidate = String::new();
+        loop {
+            counter += 1;
+            candidate.clear();
+            candidate.push_str(&name);
+            candidate.push(sep);
+            encode_collision_tag(counter, zero, one, &mut candidate);
+            if !fields.contains_key(&candidate) {
+                break;
             }
         }
-        fields.insert(name, value);
+        fields.insert(candidate, value);
+    }
+}
+
+fn encode_collision_tag(n: usize, zero: char, one: char, out: &mut String) {
+    let bits = usize::BITS - n.leading_zeros();
+    for shift in (0..bits).rev() {
+        out.push(if (n >> shift) & 1 == 0 { zero } else { one });
     }
 }
 
@@ -433,6 +454,33 @@ pub fn quotes_token(value: &Value, secrets: &[&str]) -> bool {
             .iter()
             .any(|(name, field)| held(name) || quotes_token(field, secrets)),
     }
+}
+
+/// Fallback redaction for non-JSON or malformed JSON text. Any valid JSON string literal inside
+/// the text is still checked after decoding so escaped tokens in truncated or malformed JSON
+/// replies are redacted rather than preserved verbatim.
+fn redact_malformed_text(text: &str, secrets: &[&str]) -> String {
+    let bytes = text.as_bytes();
+    let mut out = String::with_capacity(text.len());
+    let mut plain_start = 0;
+    let mut at = 0;
+    while at < bytes.len() {
+        if bytes[at] == b'"'
+            && let Some(end) = string_end(bytes, at)
+            && let Some(quiet) = quiet_string(&text[at..=end], secrets)
+        {
+            if quiet != text[at..=end] {
+                out.push_str(&redact_text(&text[plain_start..at], secrets));
+                out.push_str(&quiet);
+                plain_start = end + 1;
+            }
+            at = end + 1;
+            continue;
+        }
+        at += 1;
+    }
+    out.push_str(&redact_text(&text[plain_start..], secrets));
+    redact_text(&out, secrets)
 }
 
 /// A JSON text with every secret taken out, or `None` when the text is not JSON. A string is read as
@@ -903,8 +951,8 @@ mod tests {
         assert_eq!(
             failure.errors(),
             &json!({
-                "[not shown]~~": 1,
-                "[not shown]~~~": 2,
+                "[not shown]~1": 1,
+                "[not shown]~10": 2,
                 "[not shown]": 3,
                 "[not shown]~": 4,
                 "nested": [true, null, "[not shown]"],
@@ -1089,5 +1137,56 @@ mod tests {
         assert!(!format!("{failure}").contains(token));
         assert!(!format!("{failure:?}").contains(token), "{failure:?}");
         assert!(format!("{failure:?}").contains("is not a token"));
+    }
+
+    #[test]
+    fn many_colliding_redacted_keys_stay_bounded_in_size() {
+        // Both 1-char secrets occur in `[not shown]`, so `marker` is `""` and every 12-char
+        // binary combination of `n` and `o` redacts to the exact same empty key `""`.
+        let mut raw = String::from("{");
+        let count = 3_500usize;
+        for index in 0..count {
+            if index > 0 {
+                raw.push(',');
+            }
+            raw.push('"');
+            for bit in 0..12 {
+                raw.push(if (index >> bit) & 1 == 0 { 'n' } else { 'o' });
+            }
+            raw.push_str("\":0");
+        }
+        raw.push('}');
+        assert!(raw.len() <= 64 * 1024, "reply exceeded 64 KiB cap: {}", raw.len());
+
+        let parsed: Value = serde_json::from_str(&raw).expect("valid JSON");
+        let mut failure = SendError::new(SendErrorKind::MessagingError, "reply").with_errors(parsed);
+        failure.without(&["n", "o"]);
+
+        let object = failure.errors().as_object().expect("stays object");
+        assert_eq!(object.len(), count);
+        let written = failure.errors().to_string();
+        // Quadratic suffix growth would exceed 6 MiB; O(log N) tags stay well under 128 KiB.
+        assert!(
+            written.len() < 128 * 1024,
+            "output grew unexpectedly: {}",
+            written.len()
+        );
+        assert!(!written.contains('n') && !written.contains('o'));
+    }
+
+    #[test]
+    fn malformed_json_still_redacts_escaped_tokens_in_strings() {
+        let token = "secret-bearer-token";
+        let mut failure = SendError::new(
+            SendErrorKind::MessagingError,
+            r#"{"error":"\u0073ecret-bearer-token"} trailing garbage"#,
+        );
+
+        failure.without(&[token]);
+
+        assert!(!failure.message().contains(token));
+        assert!(!failure.message().contains(r"\u0073ecret-bearer-token"));
+        assert!(failure.message().contains("[not shown]"));
+        assert!(failure.message().contains("trailing garbage"));
     }
 }
