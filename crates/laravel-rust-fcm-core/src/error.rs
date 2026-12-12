@@ -79,23 +79,28 @@ pub enum Error {
 }
 
 impl Error {
-    /// The same error with every occurrence of each secret replaced by `[not shown]`, in the message
-    /// about the token endpoint and in the failure of a target. A caller that carries its own requests
-    /// makes an error with it: a reply may quote the assertion or the token back. The client does it
-    /// itself for the sends it makes.
+    /// Redacts supplied nonempty secrets from a token request error's text and from a messaging
+    /// failure's message and structured reply. All other variants are returned unchanged.
+    ///
+    /// Non-JSON messages and token endpoint text have matching substrings replaced in place.
+    /// A message quoted as JSON is redacted as text, matching both the written and decoded
+    /// spellings of strings and the written spellings of scalar literals. The structured reply
+    /// is redacted as parsed JSON, matching strings, member names and serialized scalar values.
+    /// A matching non-string scalar becomes a string. Unaffected values retain their types, and
+    /// distinct member names that redact to the same name receive unique names.
+    ///
+    /// The replacement is `[not shown]`, or an empty string if the replacement contains a supplied
+    /// secret. Certain strings must be replaced in full when JSON escaping would spell a secret.
+    /// Matching is case-sensitive and does not join separate JSON values. The failure kind, retry
+    /// delay and the token classifications retain their original values.
     #[must_use]
     pub fn without(mut self, secrets: &[&str]) -> Self {
         match &mut self {
             Self::TokenRequest {
                 error, description, ..
             } => {
-                for text in [error, description] {
-                    for secret in secrets.iter().filter(|secret| !secret.is_empty()) {
-                        if text.contains(secret) {
-                            *text = text.replace(secret, "[not shown]");
-                        }
-                    }
-                }
+                *error = crate::report::redact_text(error, secrets);
+                *description = crate::report::redact_text(description, secrets);
             }
             Self::Messaging(failure) => failure.without(secrets),
             _ => {}

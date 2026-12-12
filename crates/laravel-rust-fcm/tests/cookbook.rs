@@ -244,33 +244,56 @@ async fn the_fake_sends_nothing_and_needs_no_credentials() {
             fake.fail_token("expired-token", Failure::NotFound);
             let events = laravel::event::fake();
 
-            notification::to(&user("expired-token")).send(AccountActivated).await.expect("sent through the fake");
+            notification::to(&user("expired-token"))
+                .send(AccountActivated)
+                .await
+                .expect("sent through the fake");
 
-            fake.assert_sent_times(1).assert_sent_title("expired-token", "Account Activated");
+            fake.assert_sent_times(1)
+                .assert_sent_title("expired-token", "Account Activated");
             let sent = fake.sent()[0].message.clone();
             assert_eq!(sent["data"]["user_id"], "42");
             assert_eq!(events.dispatched::<NotificationFailed>().len(), 1);
 
             // The service answers from the fake too.
-            let fcm = (*laravel::resolve::<laravel_rust_fcm::Fcm>().await.expect("the service")).clone();
-            let taken = fcm.send(&FcmMessage::new().token("fresh-token")).await.expect("sent through the fake");
+            let fcm = (*laravel::resolve::<laravel_rust_fcm::Fcm>()
+                .await
+                .expect("the service"))
+            .clone();
+            let taken = fcm
+                .send(&FcmMessage::new().token("fresh-token"))
+                .await
+                .expect("sent through the fake");
             assert_eq!(taken["name"], "projects/synthetic/messages/1");
-            let refused = fcm.send(&FcmMessage::new().token("expired-token")).await.expect_err("scripted to fail");
-            assert!(
-                refused.downcast_ref::<Error>().is_some_and(|error| matches!(error, Error::Messaging(error) if error.kind() == laravel_rust_fcm::SendErrorKind::NotFound)),
-                "{refused}"
-            );
+            let refused = fcm
+                .send(&FcmMessage::new().token("expired-token"))
+                .await
+                .expect_err("scripted to fail");
+            let Some(Error::Messaging(failure)) = refused.downcast_ref::<Error>() else {
+                panic!("expected a messaging failure, got {refused}");
+            };
+            assert_eq!(failure.kind(), laravel_rust_fcm::SendErrorKind::NotFound);
+            assert_eq!(failure.errors()["error"]["status"], "NOT_FOUND");
 
             fake.fail_topic("news", Failure::QuotaExceeded);
-            notification::to(&Topic::new("news")).send(BlogCreated).await.expect("sent through the fake");
+            notification::to(&Topic::new("news"))
+                .send(BlogCreated)
+                .await
+                .expect("sent through the fake");
             assert_eq!(fake.sent_to_topic("news").len(), 1);
 
             fake.reset().assert_nothing_sent();
             testing::restore().await.expect("restored");
 
             // Without the fake and without credentials, the send says why it cannot.
-            let error = notification::to(&user("expired-token")).send(AccountActivated).await.expect_err("no sender");
-            assert!(error.to_string().contains("FCM_CREDENTIALS is not set"), "{error}");
+            let error = notification::to(&user("expired-token"))
+                .send(AccountActivated)
+                .await
+                .expect_err("no sender");
+            assert!(
+                error.to_string().contains("FCM_CREDENTIALS is not set"),
+                "{error}"
+            );
         })
         .await;
 }

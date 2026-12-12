@@ -29,8 +29,8 @@ fn with_other_targets() -> FcmMessage {
         .custom(json!({ "token": "another-device", "condition": "'a' in topics", "fid": "an-installation" }))
 }
 
-/// The route's topic is where the message goes, whatever target its custom options name: PHP sends to
-/// the one the options name, which a producer of message options could choose.
+/// The Rust wire payload has only the route's topic. PHP's wire payload can carry
+/// the topic alongside targets supplied through the custom options.
 #[tokio::test]
 async fn the_topic_a_notifiable_is_routed_to_wins_over_the_message() {
     let server = Server::start(vec![taken()]).await;
@@ -182,6 +182,18 @@ async fn the_fake_fails_a_token_and_not_a_topic_of_the_same_name() {
                 "the failure was told for a device token"
             );
             assert!(fake.sent_to_topic("same-name")[0].get("token").is_none());
+
+            let fcm = laravel::resolve::<Fcm>().await.expect("the service");
+            let failure = fcm
+                .send(&message.clone().token("same-name"))
+                .await
+                .expect_err("the device token was scripted to fail");
+            let Some(laravel_rust_fcm::Error::Messaging(failure)) =
+                failure.downcast_ref::<laravel_rust_fcm::Error>()
+            else {
+                panic!("expected a messaging failure");
+            };
+            assert_eq!(failure.errors()["error"]["status"], "NOT_FOUND");
 
             <FcmTopicChannel as Channel>::send(TopicRoute::Named("news".to_owned()), message.clone())
                 .await

@@ -14,8 +14,9 @@ use crate::Error;
 /// PHP: the JSON key `kreait/laravel-firebase` reads for `FIREBASE_CREDENTIALS`, which `google/auth`'s
 /// `ServiceAccountCredentials` uses.
 ///
-/// The key is a secret. [`Debug`](fmt::Debug) never shows it, and neither does an error: a message names the
-/// field that is wrong and never holds a value.
+/// [`Debug`](fmt::Debug) shows the project and `client_email` and redacts `private_key`.
+/// The signed assertion includes `client_email` and the optional `private_key_id`. Credential
+/// parsing errors identify the invalid field without quoting its value.
 ///
 /// ```
 /// use laravel_rust_fcm_core::{Error, ServiceAccount};

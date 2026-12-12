@@ -197,14 +197,16 @@ Eighteen rows differ on purpose:
   cannot send elsewhere in the project. What FCM makes of a message that names several targets is
   FCM's, and this package does not say.
 - **Only a `2xx` is a success.** PHP's handler takes a `3xx` reply whose JSON body is an array for
-  one. This package reports a failure: its transport follows no redirect, so nothing was delivered.
+  one. This package reports a failure and the transport follows no redirect. The status alone
+  cannot establish delivery. When a successful reply quotes the access token, the report marks
+  that reply with `is_withheld()` and suppresses its body.
 - **A token FCM refuses is dropped from the cache.** PHP keeps the cached token after a `401`. This
   package asks for another. When the endpoint gives one, the request FCM refused goes once more with
   it: at most twice on the wire. When it gives the same token again, or none, the request is not
   repeated and no refused token is kept. The package cannot tell a token the endpoint gives again
-  from a new one: the next send carries it. A `401` for the Apple or the web push credentials is not
-  about the token: it is reported, as in PHP. A token is reused for at most a day, and only when a
-  request can carry it.
+  from a new one: the next send carries it. A `401` for the Apple or web push credentials leaves the
+  shared token alone for that response. Another `401` in the batch can still invalidate it. A token
+  is reused for at most a day and only when a request can carry it.
 - **`sendAll` sends only.** PHP's `sendAll($messages, $validateOnly)` can ask FCM whether it would
   take each message. `Client::send_all` sends them; `validate` asks for one message at a time.
 - **A minute before the token expires, not ten seconds.** PHP's `google/auth` asks again ten seconds
@@ -251,10 +253,13 @@ The [configuration guide](https://github.com/bowerbird-si/laravel-rust-fcm/blob/
 <!-- /kit:compatibility -->
 
 <!-- kit:counts -->
-113 tests · 194 PHP fixtures · 4 fuzz targets (counted by `kit readme`)
+117 tests · 194 PHP fixtures · 4 fuzz targets (counted by `kit readme`)
 <!-- /kit:counts -->
 
 <!-- kit:related -->
+## Related packages
+
+- [`laravel-go-fcm`](https://github.com/bowerbird-si/laravel-go-fcm): the Go version of this package.
 <!-- /kit:related -->
 
 ## Contributing

@@ -144,8 +144,8 @@ async fn multicast(client: &Client<impl laravel_rust_fcm_core::Transport>) {
         .await
         .expect("a report");
 
-    // The tokens to send to again; the ones FCM answered `404` for or said belong to another
-    // project, by PHP's rule; and the ones FCM said are not registered, which are the ones to drop.
+    // Successful tokens, tokens classified as unknown by PHP's rule, and tokens FCM explicitly
+    // reported as unregistered.
     let _valid = report.valid_tokens();
     let _unknown = report.unknown_tokens();
     let _unregistered = report.unregistered_tokens();
@@ -158,13 +158,19 @@ A failure FCM reported for one target is in its report, as the PHP SDK keeps it 
 | --- | --- | --- |
 | `400` | `InvalidMessage` | The message is wrong. The message text says which field. |
 | `401`, `403` | `AuthenticationError` | The key, the project, or the permission to send. |
-| `403` with a sender mismatch | `SenderIdMismatch` | The token belongs to another project: the configuration names the wrong sender. Nothing to drop. |
+| `403` with a sender mismatch | `SenderIdMismatch` | FCM reported a sender mismatch through an error detail or the message. |
 | `404` | `NotFound` | A device FCM said is not registered, when a detail FCM types as its error carries `UNREGISTERED`: drop it. Another `404` speaks of something else, a gateway or a wrong project. `is_unregistered_token()` tells the two apart. |
 | `429` | `QuotaExceeded` | Wait for `retry_after()`, then send again. |
 | `500` | `ServerError` | Send again later. |
 | `502`, `503` | `ServerUnavailable` | Wait for `retry_after()`, then send again. |
 | Another status | `MessagingError` | The message text is FCM's. |
 | No reply | `ApiConnectionFailed` | The network. Send again later. |
+
+A sender mismatch is recognized from an `errorCode` of `SENDER_ID_MISMATCH` in any detail of
+`error.details`, or the case-insensitive message `SenderId mismatch`. A `401` with a typed FCM
+`THIRD_PARTY_AUTH_ERROR` detail is exempt from invalidation for that response, while another `401`
+in the batch can still invalidate the shared access token. An unreadable `Retry-After` supplies
+no delay from the header. A gateway `502` defaults to 30 seconds.
 
 A transport of your own only carries the requests: the client still reads every reply. When you post them yourself, the readers are public. `SendError::from_reply` reads a failure, `read_reply` a success, `refuses_token` says whether a `401` asks for another token, `quotes_token` whether a reply quotes the token, and `Error::without` leaves the token and the assertion out of what you show. A report whose success quoted the token says so with `is_withheld()`.
 

@@ -99,6 +99,22 @@ async fn a_setting_that_is_wrong_stops_the_application() {
     }
 }
 
+/// The connect timeout uses seconds from its own environment variable.
+#[tokio::test]
+async fn connect_timeout_is_read_in_seconds() {
+    let application = app_without_server(&[("FCM_CONNECT_TIMEOUT", "7"), ("FCM_TIMEOUT", "21")]);
+    application
+        .scope(async || {
+            let config = laravel::config();
+            let config = config.section::<FcmConfig>();
+            let connect: laravel::time::ExactDuration = std::time::Duration::from_secs(7).into();
+            let request: laravel::time::ExactDuration = std::time::Duration::from_secs(21).into();
+            assert_eq!(config.connect_timeout, connect);
+            assert_eq!(config.timeout, request);
+        })
+        .await;
+}
+
 /// The key is never shown: not by `Debug`, not in an error, not in the service.
 #[tokio::test]
 async fn the_key_is_never_shown() {

@@ -22,7 +22,7 @@ message.
 
 | Asset | Who may see it |
 | --- | --- |
-| The service-account key | Nobody outside the process. Not a log, not an error, not `Debug`. |
+| The service account’s `private_key` field | Kept in the process and redacted in logs, errors and `Debug`. |
 | The access token | FCM, in the header of a send: over TLS, or in clear to an address that is `http` on loopback, and then through no proxy. And a transport the application supplies, which receives every request. Not a log, not an error, not `Debug` of the package. |
 | Device tokens | FCM and the application's records. They are identifiers, and personal data where a device is a person's. |
 
@@ -55,7 +55,8 @@ message.
   six to thirty lowercase letters, digits and hyphens, starting with a letter and not ending in a
   hyphen. The private key itself never leaves the process. What goes to the token endpoint is the
   assertion it signs, which carries `client_email` as `iss` and, when the file has one,
-  `private_key_id` as `kid`. The project id goes in the URL of every send to FCM.
+  `private_key_id` as `kid`. `ServiceAccount` displays the project and `client_email` in `Debug`.
+  The project id goes in the URL of every send to FCM.
 - The access token is asked for with one scope, `https://www.googleapis.com/auth/firebase.messaging`.
   The assertion is the one `google/auth` makes: the token fixture is byte for byte the assertion the
   PHP library signed. Its `exp` is computed with a saturating addition, so a clock at the end of `u64`
@@ -69,7 +70,8 @@ message.
 - FCM's `401` can refuse the access token a request carried, and can be about the Apple or the web
   push credentials instead. `refuses_token` tells them by the reason `THIRD_PARTY_AUTH_ERROR`, in a
   detail FCM types as its error; a `401` whose body is past the cap is not read and is taken for a
-  refusal of the token. For a refused token, the token is dropped (`TokenCache::invalidate`) and asked
+  refusal of the token. The exemption applies to that response. Another `401` in the same batch
+  can still invalidate the shared token. For a refused token, the token is dropped (`TokenCache::invalidate`) and asked
   for again. When the endpoint gives another token, each request that got the refusal goes once more
   with it (`again_after_a_refused_token`): FCM reported not to have taken the first attempt, so a
   request is on the wire at most twice per call. When the endpoint gives the same token, or none, the
@@ -132,6 +134,8 @@ message.
   `two_tokens_are_taken_out_in_one_pass`, `a_number_json_cannot_hold_does_not_stop_the_reading`). A
   string, or the name of a member, that spells the token as it is written, with the letter of an
   escape, is not shown at all (`the_letter_of_an_escape_does_not_spell_the_token_with_what_follows`).
+  In parsed diagnostics, unchanged member names and scalar types are preserved. Redacted names
+  that collide are made distinct. A non-UTF-8 body is omitted from the diagnostic.
   `quotes_token` reads a success the same way, as the package would write it back
   (`a_quote_that_spells_the_token_is_not_given_back`). `Debug` of a failure writes the message as it
   is (`debug_writes_the_message_as_it_is`). The secrets are taken out longest first.
@@ -148,7 +152,7 @@ message.
   HTTP date, and when its arithmetic would overflow: a number too large for a `Duration`, a year
   outside 1970 to 9999, a day outside 1 to 31 (`retry_after_is_seconds_or_a_date`). The reader is
   lenient otherwise, as PHP's: a fractional or an exponential number of seconds, an hour, minute or
-  second out of its range, and words after the date are taken.
+  second out of its range, and words after the date are taken. A gateway `502` defaults to 30 seconds if the header supplies no usable wait.
 - A reply to a send is read as a success only from a `2xx`, as one JSON object or list (`read_reply`).
   A `3xx` is a failure. The adapter follows no redirect; the status alone cannot say what a server
   that is not FCM did with the request. PHP's handler takes a status under 400 with a JSON body that
@@ -172,9 +176,9 @@ message.
   for `404` with the reason `UNREGISTERED` in a detail FCM types as its error, and a report holds it
   only for a device. It is read in `with_errors`, from the reply as it arrived: a token that spells
   the reason cannot hide it when the diagnostic is cleaned
-  (`a_token_that_spells_a_reason_does_not_hide_it`). A sender mismatch says the token belongs to
-  another project: it is in order there, and the configuration names the wrong sender. A listener
-  that drops tokens goes by the second.
+  (`a_token_that_spells_a_reason_does_not_hide_it`). For a `403`, the sender mismatch classification
+  accepts any error detail with `errorCode: SENDER_ID_MISMATCH`, or a case-insensitive message of
+  `SenderId mismatch`. A listener that drops tokens uses the typed unregistration check.
 
 ### Failures
 

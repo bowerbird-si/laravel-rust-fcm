@@ -105,6 +105,7 @@ impl AccountActivated {
 | `FcmChannel::TOKENS_PER_REQUEST` | `laravel_rust_fcm::TOKENS_PER_REQUEST` |
 | `$report->target()->value()` | `report.target().value()` |
 | `$report->isFailure()`, `->result()`, `->error()` | `report.is_failure()`, `report.result()`, `report.error()` |
+| A successful reply whose body was withheld | `report.is_withheld()` identifies a successful response whose body quoted the access token. |
 | `$report->messageTargetWasInvalid()` | `report.target_was_invalid()` |
 | `$report->messageWasSentToUnknownToken()` | `report.was_sent_to_unknown_token()`, PHP's rule: any `404`, or a sender mismatch. To drop a token, `report.was_sent_to_unregistered_token()`: it holds only for a device FCM said is not registered. |
 | `$report->validTokens()`, `->unknownTokens()`, `->invalidTokens()` | `report.valid_tokens()`, `.unknown_tokens()`, `.invalid_tokens()` |
@@ -181,6 +182,6 @@ Eighteen rows of the coverage matrix differ on purpose. [`parity.toml`](../parit
 - **A token that is empty is no target.** `['', 'token']` sends to `token` alone. A list of empty tokens only fails the send, as PHP's `InvalidArgument` does.
 - **`null` is `None`.** A notifiable that returns `null` from `routeNotificationForFcm()` receives nothing. Return `None` from `route()`.
 - **Any `404` is an unknown token, by PHP's rule.** `is_unknown_token()` keeps that rule, and a gateway or a wrong project answers `404` too; a sender mismatch is in it as well. Drop a token on `is_unregistered_token()`, which holds only for a device FCM said is not registered.
-- **Sixteen requests at a time.** PHP hands the requests of a multicast to Guzzle's pool, 25 in flight at once by default. The port keeps sixteen in flight, in rounds of the 500 tokens of `TOKENS_PER_REQUEST`. A send to 500 tokens takes a few seconds.
+- **Sixteen requests at a time.** PHP hands the requests of a multicast to Guzzle's pool, 25 in flight at once by default. The port keeps up to sixteen request futures in flight per call, in rounds of up to `TOKENS_PER_REQUEST` (500) tokens.
 - **The message is checked early.** A reserved key in the data fails while the notification is built, before anything is queued. In PHP the same message throws out of the channel's `send()`.
 - **Test with the fake.** PHP's tests mock the `Messaging` contract. Here `laravel_rust_fcm::testing::fake()` records what was sent and needs no key. See [Testing](testing.md).

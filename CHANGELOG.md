@@ -6,6 +6,18 @@ versioning rules: while the version is `0.x`, a minor release may break, a patch
 
 ## [Unreleased]
 
+## [0.1.1] - 2026-12-12
+
+### Fixed
+
+- Preserve distinct JSON members during access-token redaction and leave unaffected scalar types
+  intact. Omit non-UTF-8 reply bodies from diagnostics while retaining PHP's bytewise invalid-token check.
+- Clarify sender mismatch, redirect handling, credential fields, retry timing and withheld replies.
+  Document that `Credentials` shows only the variant in `Debug` and that the credential-file read error
+  omits the path.
+- Cover failed token refreshes, the connect-timeout setting and fake failure payloads. Expand the reply
+  fuzz target to exercise the client’s settlement of successful replies.
+
 ## [0.1.0] - 2026-12-11
 
 ### Added

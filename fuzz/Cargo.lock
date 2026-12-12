@@ -386,7 +386,7 @@ dependencies = [
 
 [[package]]
 name = "laravel-rust-fcm-core"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "base64",
  "futures-util",
@@ -405,6 +405,7 @@ dependencies = [
  "laravel-rust-fcm-core",
  "libfuzzer-sys",
  "serde_json",
+ "tokio",
 ]
 
 [[package]]
@@ -705,6 +706,15 @@ checksum = "abc840c238154d58f9e86b2792261edfde565a17696e1cda1a449de27979801a"
 dependencies = [
  "displaydoc",
  "zerovec",
+]
+
+[[package]]
+name = "tokio"
+version = "1.54.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f7702d3d4e86c25d85d951165f46c3ca888d603a63ed730268bec62f60d67312"
+dependencies = [
+ "pin-project-lite",
 ]
 
 [[package]]

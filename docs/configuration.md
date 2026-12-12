@@ -19,7 +19,7 @@ The `fcm` section holds the key, the other senders and the settings of the reque
 
 The key has to be a service-account key: its `type` has to be `service_account`, and it needs `project_id`, `client_email` and `private_key`. The project id is checked against Google's rule before it is put in a URL: six to thirty lowercase letters, digits and hyphens, starting with a letter. A key that is not one stops the application in production, with a message that names the field and never holds a value of the key.
 
-The key is never logged, and never shown by `Debug` or an error. Given as a path, the file is read once and its text is not kept; given as JSON, it stays in the configuration for the life of the process, so prefer the path. `Debug` of the section shows what each setting names and nothing of what it holds: `Credentials::File([not shown])` or `Credentials::Json([not shown])`, whichever was given, the names of the senders, and for each endpoint whether it is Google's. A path is not shown either, because what was given where a path belongs may be a key. See [Security](security.md).
+The package keeps the `private_key` field out of logs, `Debug` and errors. The service account shows `client_email` in `Debug`, and the assertion carries `client_email` and the optional `private_key_id`. Given as a path, the file is read once and its text is not kept; given as JSON, it stays in the configuration for the life of the process, so prefer the path. `Debug` of the section shows what each setting names and nothing of what it holds: `Credentials::File([not shown])` or `Credentials::Json([not shown])`, whichever was given, the names of the senders, and for each endpoint whether it is Google's. A path is not shown either, because what was given where a path belongs may be a key. See [Security](security.md).
 
 ## Other senders
 
@@ -48,7 +48,7 @@ A message picks a sender with `FcmMessage::using_client("europe")`; see [Pick an
 
 ## Endpoints
 
-Both addresses default to Google's. Another address has to be `https`, or `http` on a loopback address written as an address, such as `http://127.0.0.1:8080`. The client posts the access token to each, so nowhere else is allowed: a name is not enough, because `localhost` is resolved by the system and a wrong resolution would send the token somewhere else. An address with a user and a password, a query or a fragment is refused too.
+Both addresses default to Google's. Another address has to be `https`, or `http` on a loopback address written as an address, such as `http://127.0.0.1:8080`. The client sends the bearer token to the FCM endpoint and posts the signed assertion to the token endpoint. For `http`, it requires a numeric loopback address because a hostname depends on system resolution. An address with a user and a password, a query or a fragment is refused too.
 
 A local server on loopback is how the package's own tests stand in for FCM:
 
@@ -63,7 +63,7 @@ fn local(section: &mut FcmConfig, origin: &str) {
 
 The value of `FCM_ENDPOINT` keeps its path and gets a last `/` when it has none. The request goes to `{endpoint}projects/{project}/messages:send`.
 
-A request to a loopback address goes out without a proxy the environment names, whichever of the two endpoints is on loopback. It is in clear, and the proxy would read the token it carries. A request to any other address keeps the proxies.
+Requests to either endpoint bypass environment proxies only for `http` on a numeric loopback address. These requests carry the bearer token or assertion in cleartext. HTTPS requests, including those to loopback, use the configured proxies.
 
 ## Timeouts
 

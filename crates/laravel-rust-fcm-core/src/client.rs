@@ -672,8 +672,7 @@ fn settle(
             return Ok(SendReport::failure(target, failure));
         }
     };
-    // Only a `2xx` says FCM took the message. A `3xx` is a failure as well: the transport follows no
-    // redirect, so nothing was delivered.
+    // Read a `3xx` as a failure. The adapter follows no redirect.
     if (200..300).contains(&reply.status) {
         let result = read_reply(reply.status, &reply.body)?;
         // What FCM sent back may quote the token. Then none of it is given back: FCM's own reply to a
@@ -763,11 +762,16 @@ fn fcm_error(status: u16, reply: &HttpResponse, now: u64) -> SendError {
     } else {
         serde_json::from_slice::<Value>(&reply.body).ok()
     };
+    let text = if !oversize {
+        std::str::from_utf8(&reply.body).ok()
+    } else {
+        None
+    };
     let whole = || {
         if oversize {
             String::from("the reply is longer than 64 KiB")
         } else {
-            String::from_utf8_lossy(&reply.body).into_owned()
+            text.unwrap_or("the reply is not UTF-8").to_owned()
         }
     };
     // The reason: `error.message` when it is a string, else `error` when it is one, else the whole body.
@@ -786,6 +790,7 @@ fn fcm_error(status: u16, reply: &HttpResponse, now: u64) -> SendError {
     let retry_after = || retry_after(reply.header("retry-after"), now);
     let temporary = "The server encountered a temporary error and could not complete your request.";
 
+    let gateway = status == 502 && !is_json(reply);
     let (kind, message, retry_after) = match status {
         400 => (SendErrorKind::InvalidMessage, message, None),
         401 => (SendErrorKind::AuthenticationError, message, None),
@@ -796,7 +801,7 @@ fn fcm_error(status: u16, reply: &HttpResponse, now: u64) -> SendError {
         500 => (SendErrorKind::ServerError, message, None),
         // An HTML page from a gateway says nothing; PHP puts its own sentence in the message, and asks to
         // wait thirty seconds when the page does not say how long.
-        502 if !is_json(reply) => (
+        502 if gateway => (
             SendErrorKind::ServerUnavailable,
             temporary.to_owned(),
             retry_after().or_else(|| Some(Duration::from_secs(30))),
@@ -805,9 +810,15 @@ fn fcm_error(status: u16, reply: &HttpResponse, now: u64) -> SendError {
         _ => (SendErrorKind::MessagingError, message, None),
     };
 
-    SendError::new(kind, message)
+    let failure = SendError::new(kind, message)
         .with_errors(errors)
-        .with_retry_after(retry_after)
+        .with_retry_after(retry_after);
+    if !oversize && !gateway && text.is_none() {
+        // PHP's invalid-token heuristic operates on bytes, even when the body cannot be displayed.
+        failure.with_original_message(&reply.body)
+    } else {
+        failure
+    }
 }
 
 /// PHP: `MessagingApiExceptionConverter::isSenderIdMismatch()`.

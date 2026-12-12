@@ -92,7 +92,7 @@ pub enum SendErrorKind {
     InvalidMessage,
     /// FCM answered `401`, or `403` for a reason other than a sender mismatch. PHP: `AuthenticationError`.
     AuthenticationError,
-    /// The token belongs to another Firebase project: FCM answered `403` and said so. PHP: `SenderIdMismatch`.
+    /// FCM answered `403` and its message or details reported a sender mismatch. PHP: `SenderIdMismatch`.
     SenderIdMismatch,
     /// FCM answered `404`. It is a token FCM does not know when the reply says `UNREGISTERED`, and can
     /// be a gateway's answer too. PHP: `NotFound`.
@@ -156,12 +156,18 @@ impl SendError {
         let message = message.into();
         Self {
             kind,
-            invalid_token: target_was_invalid(&message),
+            invalid_token: target_was_invalid(message.as_bytes()),
             message,
             errors: Value::Array(Vec::new()),
             retry_after: None,
             unregistered: false,
         }
+    }
+
+    /// Classifies a reply whose bytes cannot be included in the diagnostic as UTF-8.
+    pub(crate) fn with_original_message(mut self, bytes: &[u8]) -> Self {
+        self.invalid_token = target_was_invalid(bytes);
+        self
     }
 
     /// The failure of a request that never got a reply. PHP: `ApiConnectionFailed`, with the transport's
@@ -186,7 +192,8 @@ impl SendError {
     /// FCM's reply as JSON, and an empty list when the reply was not JSON. PHP: `errors()`.
     ///
     /// A failure the client reports leaves the access token out of this, where FCM may have quoted
-    /// it: an occurrence is `[not shown]`, in the name of a member as in its value.
+    /// it: a matching value is redacted, as is a matching member name. Unaffected values retain
+    /// their JSON types, and members whose redacted names collide receive distinct names.
     #[must_use]
     pub fn errors(&self) -> &Value {
         &self.errors
@@ -202,8 +209,10 @@ impl SendError {
     /// Whether FCM called the token invalid, which it says in words. PHP:
     /// `SendReport::messageTargetWasInvalid()`, which matches `((not.+valid)|invalid).+token` on the message.
     ///
-    /// The words are read as the message arrived: a token that spells part of them cannot change the
-    /// answer when it is left out.
+    /// PHP matches the message case-insensitively by bytes, even if the status or details indicate
+    /// another kind of failure. For example, “invalid invoice for this token” matches. The package
+    /// computes the result when it builds the failure, before redaction. Use
+    /// [`Self::is_unregistered_token`] to check for a typed unregistration reason.
     #[must_use]
     pub fn is_invalid_token(&self) -> bool {
         self.invalid_token
@@ -232,8 +241,8 @@ impl SendError {
     /// with the reason `UNREGISTERED` in a detail FCM types as its error. The reason is read there,
     /// as the reply arrived, and never in the words of the message.
     ///
-    /// A sender mismatch is not this: it says the token belongs to another project, which is the
-    /// configuration's to look at, and the token is in order for the project it belongs to.
+    /// A sender mismatch reports only what the response said, either in its message or in an
+    /// error detail of any type.
     #[must_use]
     pub fn is_unregistered_token(&self) -> bool {
         self.unregistered
@@ -251,7 +260,9 @@ impl SendError {
             .filter(|secret| !secret.is_empty())
             .collect();
         secrets.sort_by_key(|secret| std::cmp::Reverse(secret.len()));
-        secrets.dedup();
+        if secrets.is_empty() {
+            return;
+        }
         // The message can be FCM's reply quoted whole, when the reply is JSON and says no message.
         // Every secret is read in one pass over the text: a string as it was written and as it decodes,
         // a number as it was written. Parsing the whole and writing it back would drop a member named
@@ -260,15 +271,9 @@ impl SendError {
         if let Some(quiet) = quiet_text(&self.message, &secrets) {
             self.message = quiet;
         } else {
-            for secret in &secrets {
-                if self.message.contains(secret) {
-                    self.message = self.message.replace(secret, "[not shown]");
-                }
-            }
+            self.message = redact_text(&self.message, &secrets);
         }
-        for secret in &secrets {
-            redact(&mut self.errors, secret);
-        }
+        redact(&mut self.errors, &secrets);
     }
 
     /// The same failure with FCM's reply as [`errors`](Self::errors) gives it.
@@ -314,21 +319,41 @@ pub(crate) fn has_reason(errors: &Value, reason: &str) -> bool {
     })
 }
 
-/// The text with every occurrence of the secret replaced by `[not shown]`. Written back as a JSON
-/// string, the letter of an escape can start the token with what follows it, as the `t` of `\t` does
-/// before a tab and the rest of the token: a text whose quote spells the token is `[not shown]` whole.
-fn hush(text: &str, secret: &str) -> String {
-    let quiet = if text.contains(secret) {
-        text.replace(secret, "[not shown]")
-    } else {
-        text.to_owned()
-    };
+const REDACTED: &str = "[not shown]";
 
-    if spells(&quiet, secret) {
-        String::from("[not shown]")
+fn marker(secrets: &[&str]) -> &'static str {
+    if secrets
+        .iter()
+        .any(|secret| !secret.is_empty() && REDACTED.contains(secret))
+    {
+        ""
     } else {
-        quiet
+        REDACTED
     }
+}
+
+/// Redact plain text, checking that the replacements do not create a match across their boundaries.
+pub(crate) fn redact_text(text: &str, secrets: &[&str]) -> String {
+    let replacement = marker(secrets);
+    let mut quiet = text.to_owned();
+    for secret in secrets.iter().filter(|secret| !secret.is_empty()) {
+        quiet = quiet.replace(secret, replacement);
+    }
+    if secrets
+        .iter()
+        .any(|secret| !secret.is_empty() && quiet.contains(secret))
+    {
+        return replacement.to_owned();
+    }
+    quiet
+}
+
+fn hush(text: &str, secrets: &[&str]) -> String {
+    let quiet = redact_text(text, secrets);
+    if secrets.iter().any(|secret| spells(&quiet, secret)) {
+        return marker(secrets).to_owned();
+    }
+    quiet
 }
 
 /// Whether the text spells the secret as it is, or as a JSON string writes it.
@@ -338,38 +363,49 @@ fn spells(text: &str, secret: &str) -> bool {
             && Value::String(text.to_owned()).to_string().contains(secret))
 }
 
-/// Replaces the secret in every string of a value, the names of an object's members included, and in a
-/// number, a boolean or a null that spells it: a reply can quote a token anywhere, and a token can be
-/// digits or a word. What is not a string becomes one. A string whose quote spells the token is not
-/// shown at all.
-pub(crate) fn redact(value: &mut Value, secret: &str) {
-    match value {
-        Value::String(text) => *text = hush(text, secret),
-        Value::Number(number) => {
-            if number.to_string().contains(secret) {
-                *value = Value::String("[not shown]".to_owned());
-            }
+/// Preserve members with safe names, then assign unique names to redacted members. Use suffixes
+/// made up of a character absent from all secrets, so a suffix cannot reintroduce a match.
+fn redact_object(fields: &mut serde_json::Map<String, Value>, secrets: &[&str]) {
+    let mut renamed = Vec::new();
+    for (name, mut value) in std::mem::take(fields) {
+        redact(&mut value, secrets);
+        if secrets.iter().any(|secret| spells(&name, secret)) {
+            renamed.push((hush(&name, secrets), value));
+        } else {
+            fields.insert(name, value);
         }
-        Value::Bool(flag) => {
-            if if *flag { "true" } else { "false" }.contains(secret) {
-                *value = Value::String("[not shown]".to_owned());
-            }
-        }
-        Value::Null => {
-            if "null".contains(secret) {
-                *value = Value::String("[not shown]".to_owned());
-            }
-        }
-        Value::Array(items) => items.iter_mut().for_each(|item| redact(item, secret)),
-        Value::Object(fields) => {
-            let redacted = fields
-                .iter_mut()
-                .map(|(name, field)| {
-                    redact(field, secret);
-                    (hush(name, secret), field.clone())
+    }
+    let mut suffix = None;
+    for (mut name, value) in renamed {
+        if fields.contains_key(&name) {
+            let suffix = *suffix.get_or_insert_with(|| {
+                ('~'..=char::MAX).find(|character| {
+                    !character.is_control() && !secrets.iter().any(|s| s.contains(*character))
                 })
-                .collect();
-            *fields = redacted;
+            });
+            if let Some(suffix) = suffix {
+                while fields.contains_key(&name) {
+                    name.push(suffix);
+                }
+            } else {
+                // All Unicode characters occurred in the supplied secrets.
+                continue;
+            }
+        }
+        fields.insert(name, value);
+    }
+}
+
+/// Match scalar spellings in the structured diagnostic as it will actually be serialized.
+fn redact(value: &mut Value, secrets: &[&str]) {
+    match value {
+        Value::String(text) => *text = hush(text, secrets),
+        Value::Array(items) => items.iter_mut().for_each(|item| redact(item, secrets)),
+        Value::Object(fields) => redact_object(fields, secrets),
+        Value::Number(_) | Value::Bool(_) | Value::Null => {
+            if quotes_token(value, secrets) {
+                *value = Value::String(marker(secrets).to_owned());
+            }
         }
     }
 }
@@ -405,13 +441,14 @@ pub fn quotes_token(value: &Value, secrets: &[&str]) -> bool {
 fn quiet_text(text: &str, secrets: &[&str]) -> Option<String> {
     let bytes = text.as_bytes();
     let mut quiet = String::with_capacity(text.len());
-    fn mute<'a>(written: &'a str, secrets: &[&str]) -> &'a str {
+    let replacement = Value::String(marker(secrets).to_owned()).to_string();
+    let mute = |written: &str, quiet: &mut String| {
         if secrets.iter().any(|secret| written.contains(secret)) {
-            "\"[not shown]\""
+            quiet.push_str(&replacement);
         } else {
-            written
+            quiet.push_str(written);
         }
-    }
+    };
     let mut at = 0;
     while at < bytes.len() {
         match bytes[at] {
@@ -422,14 +459,14 @@ fn quiet_text(text: &str, secrets: &[&str]) -> Option<String> {
             }
             b'-' | b'0'..=b'9' => {
                 let end = number_end(bytes, at);
-                quiet.push_str(mute(&text[at..end], secrets));
+                mute(&text[at..end], &mut quiet);
                 at = end;
             }
             b't' | b'f' | b'n' => {
                 let word = ["true", "false", "null"]
                     .into_iter()
                     .find(|word| text[at..].starts_with(word))?;
-                quiet.push_str(mute(word, secrets));
+                mute(word, &mut quiet);
                 at += word.len();
             }
             b'{' | b'}' | b'[' | b']' | b',' | b':' | b' ' | b'\t' | b'\n' | b'\r' => {
@@ -478,7 +515,7 @@ fn quiet_string(written: &str, secrets: &[&str]) -> Option<String> {
         .iter()
         .any(|secret| written[1..written.len() - 1].contains(secret))
     {
-        return Some(String::from("\"[not shown]\""));
+        return Some(Value::String(marker(secrets).to_owned()).to_string());
     }
     let Value::String(decoded) = serde_json::from_str(written).ok()? else {
         return None;
@@ -486,42 +523,27 @@ fn quiet_string(written: &str, secrets: &[&str]) -> Option<String> {
     if !secrets.iter().any(|secret| decoded.contains(secret)) {
         return Some(written.to_owned());
     }
-    let mut quiet = decoded;
-    for secret in secrets {
-        quiet = hush(&quiet, secret);
-    }
-
-    Some(Value::String(quiet).to_string())
+    Some(Value::String(hush(&decoded, secrets)).to_string())
 }
 
 /// PHP's `preg_match('/((not.+valid)|invalid).+token/i', $message)`. The expression has no `u` flag: it
 /// reads bytes, `.` is one byte, inside a character too, and a new line ends what `.+` reaches. So:
 /// `not`, then a byte, then `valid`, then a byte, then `token`; or `invalid`, then a byte, then `token`.
-fn target_was_invalid(message: &str) -> bool {
-    /// Whether `word` is written in `bytes` with at least one byte after `from`.
-    fn written_after(bytes: &[u8], from: usize, word: &[u8]) -> bool {
-        (from + 1..bytes.len().saturating_sub(word.len()) + 1).any(|at| &bytes[at..at + word.len()] == word)
+fn target_was_invalid(message: &[u8]) -> bool {
+    fn before(line: &[u8], word: &[u8]) -> Option<usize> {
+        line.windows(word.len())
+            .position(|at| at.eq_ignore_ascii_case(word))
     }
 
-    /// Whether `first` is written in `bytes`, then at least one byte, then `second`.
-    fn then(bytes: &[u8], first: &[u8], second: &[u8]) -> bool {
-        first.len() <= bytes.len()
-            && (0..=bytes.len() - first.len())
-                .filter(|&at| &bytes[at..at + first.len()] == first)
-                .any(|at| written_after(bytes, at + first.len(), second))
-    }
-
-    message.split('\n').any(|line| {
-        let line = line.to_ascii_lowercase();
-        let bytes = line.as_bytes();
-
-        then(bytes, b"invalid", b"token")
-            || (3..=bytes.len()).any(|end| {
-                &bytes[end - 3..end] == b"not"
-                    && (end + 6..=bytes.len()).any(|valid| {
-                        &bytes[valid - 5..valid] == b"valid" && written_after(bytes, valid, b"token")
-                    })
-            })
+    message.split(|&byte| byte == b'\n').any(|line| {
+        let Some(token) = line.windows(5).rposition(|at| at.eq_ignore_ascii_case(b"token")) else {
+            return false;
+        };
+        let prefix = &line[..token.saturating_sub(1)];
+        before(prefix, b"invalid").is_some()
+            || before(prefix, b"not")
+                .and_then(|at| prefix.get(at + 4..))
+                .is_some_and(|rest| before(rest, b"valid").is_some())
     })
 }
 
@@ -763,7 +785,10 @@ mod tests {
         other("The registration token is not a valid FCM registration");
         other("invalid");
         other("invalidtoken");
-        invalid("invalid token");
+        invalid("invalid invoice for this token");
+        other("invalid\ntoken");
+        other("notvalid token");
+        other("not quite validtoken");
         // One byte, not one character: the expression has no `u` flag.
         invalid("invalid\u{3000}token");
     }
@@ -859,6 +884,30 @@ mod tests {
                 "n": 1,
                 "list": ["[not shown]"],
                 "[not shown]": "name",
+            })
+        );
+    }
+
+    #[test]
+    fn redacting_colliding_members_keeps_every_value_and_safe_name() {
+        let mut failure = SendError::new(SendErrorKind::MessagingError, "example").with_errors(json!({
+            "first-token": 1,
+            "second-token": 2,
+            "[not shown]": 3,
+            "[not shown]~": 4,
+            "nested": [true, null, 249],
+        }));
+
+        failure.without(&["first-token", "second-token", "49"]);
+
+        assert_eq!(
+            failure.errors(),
+            &json!({
+                "[not shown]~~": 1,
+                "[not shown]~~~": 2,
+                "[not shown]": 3,
+                "[not shown]~": 4,
+                "nested": [true, null, "[not shown]"],
             })
         );
     }
@@ -960,8 +1009,11 @@ mod tests {
         failure.without(&["true", "null"]);
 
         assert_eq!(failure.message(), r#"{"a":"[not shown]","b":"[not shown]"}"#);
-        assert!(quotes_token(&json!([true, null]), &["null"]));
-        assert!(!quotes_token(&json!([true, null]), &["false"]));
+        assert!(quotes_token(&json!(null), &["null"]));
+        assert!(!quotes_token(&json!(null), &["true"]));
+        assert!(quotes_token(&json!(true), &["true"]));
+        assert!(!quotes_token(&json!(true), &["false"]));
+        assert!(quotes_token(&json!(false), &["false"]));
     }
 
     #[test]

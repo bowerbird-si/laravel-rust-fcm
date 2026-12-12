@@ -6,10 +6,10 @@ There is one for every parser of untrusted input, and each has a seed corpus com
 
 | Target | Input | What it checks |
 | --- | --- | --- |
-| `fcm_reply` | A status (two bytes), the value of `Retry-After` up to a line feed, and a reply's body | `SendError::from_reply`, `read_reply`, `refuses_token`, `SendError::is_unregistered_token`, `Error::without` and `quotes_token`. A failure of a status that fixes its kind is of that kind whatever the body says, a `3xx` included; a wait is read only for `429`, `502` and `503`; the failure's words are the reply's, or the package's own sentence for a body past the cap or a `502` from a gateway; a send's reply is read only from a `2xx`, within the cap, as one JSON object or list, and comes back unchanged; a `401` refuses the token unless a detail FCM types as its error names `THIRD_PARTY_AUTH_ERROR`, and a body past the cap is a refusal; a failure says a device is not registered only for a `404` whose typed detail names `UNREGISTERED`; and the failure is read once more with the first word of the body taken for the token: the token is gone from the message and from the JSON, and the kind, the wait and the two classifications are as they were. |
+| `fcm_reply` | A little-endian status (two bytes), a `Retry-After` line, an optional `content-type:<value>` line, and the reply body | Checks status and header handling, body limits, and the typed reasons for refusing an access token or unregistering a device. Supplies the first valid bearer word to `Error::without` and checks diagnostic redaction and stable classifications. Scripts `Client::send_all` with four synthetic access tokens to exercise settlement of `2xx` replies and check `is_withheld()`. |
 | `token_reply` | A status (two bytes) and the token endpoint's body | `read_token_reply`. A token is read only from status 200, a body within the cap, an `access_token` in the bearer syntax of RFC 6750 and no longer than 4 KiB, and an `expires_in`; the token comes back unchanged and the lifetime is capped at a day. |
 | `message_payload` | JSON, read as an `FcmMessage` | `payload`, `validate`, `to_token` and `to_topic`: the processors that add the two APNs fields run over options of any shape. What comes out is one JSON object; a message refused one way is refused the other; a multicast's token and a route's topic each replace every other target, `fid` included, and writing a message again changes nothing. |
-| `service_account` | The text of a key file | `ServiceAccount::from_json`. A key is read only when it says it is a service account and its project id follows Google's rule; the project read back is the file's own; `Debug` never holds the key's own text. |
+| `service_account` | The text of a key file | `ServiceAccount::from_json`. A key is read only when it says it is a service account and its project id follows Google's rule; the project read back is the file's own; the complete `Debug` projection contains the project, email and a redacted `private_key` field. |
 
 Run each from the repository root, with AddressSanitizer. libFuzzer adds each input it finds to the
 first directory it is given, so run from a copy of the seeds: the committed ones stay as they are.
@@ -69,9 +69,8 @@ The oracles changed with the package between the runs:
   FCM types as its error.
 - Since the fourth round `fcm_reply` reads a failure once more with the first word of the body taken for
   the token, through `Error::without`; `message_payload` checks that `fid` is left out. Two expectations
-  of the oracle were its own mistakes and are the package's now: a `404` reason read from a body past
-  the cap, and the cap's sentence expected from a `502` that is a gateway's page here, since no content
-  type comes with a reply.
+  of the oracle were corrected. It had expected a `404` reason from a body past the cap and the
+  body-limit message from a gateway `502` without a JSON content type.
 - Since the fifth round it reads what the package writes: the failure's `Debug` and its JSON as it is
   written hold no token, a message that never held it is as it came, and `quotes_token` is read against
   the JSON of the value as it is written. The name of the kind and the wait are the package's and the
@@ -101,3 +100,10 @@ The committed seeds are the ones written for the targets, 24 for `fcm_reply`, 13
 9 for `message_payload` and 9 for `service_account`, and six more for `fcm_reply` that carry a token,
 an escape or two literals. Each run started from a copy of the seeds its tree had: `token_reply` had
 11 at `c0d6260`.
+
+## Patch smoke run
+
+On 2026-12-12, all four targets built with nightly Cargo 1.102.0 and cargo-fuzz 0.13.2 in
+development mode with AddressSanitizer. Each target completed 1,000 runs from a temporary
+copy of its seed corpus. The reply corpus includes a JSON gateway-status response and
+successful replies that quote `true`, `false` and `null`.

@@ -322,6 +322,7 @@ core = false
 reason = "The framework's notification macros name the channel, which is a unit: nothing is constructed by hand. `FcmServiceProvider` registers the senders and their transport, and the framework gives the channel the event dispatcher."
 tests = [
   "crates/laravel-rust-fcm/tests/cookbook.rs::a_notification_reaches_fcm_with_the_token_the_user_gives",
+  "crates/laravel-rust-fcm/tests/provider.rs::connect_timeout_is_read_in_seconds",
   "crates/laravel-rust-fcm/tests/provider.rs::a_key_given_as_a_file_is_read_from_the_file",
 ]
 
@@ -661,6 +662,7 @@ tests = [
   "crates/laravel-rust-fcm-core/tests/client.rs::a_refused_token_is_read_from_a_typed_reason_within_the_cap",
   "crates/laravel-rust-fcm-core/tests/client.rs::a_token_fcm_keeps_refusing_is_reported_and_the_next_send_asks_again",
   "crates/laravel-rust-fcm-core/tests/client.rs::a_token_refused_again_is_reported_and_forgotten",
+  "crates/laravel-rust-fcm-core/tests/client.rs::a_failed_refresh_reports_the_original_refusal_and_never_resends",
 ]
 
 [[ability]]

@@ -5,8 +5,8 @@ Date: 2026-12-11
 ## Context
 
 PHP's fulfilled handler takes any status under 400 with a JSON body that is an array for a successful
-send, and its token cache is kept whatever FCM answers. A `3xx` with a JSON body would be reported as
-delivered, although the transport follows no redirect. A token that expired early or was revoked
+send, and its token cache is kept whatever FCM answers. PHP can treat a `3xx` with a JSON body as a
+success. The Rust transport follows no redirect, and a `3xx` status alone cannot establish delivery. A token that expired early or was revoked
 would fail every send until it expired in the cache as well. A token endpoint could also give a token
 with a control character in it, or a lifetime that never ends.
 
@@ -17,7 +17,9 @@ with a control character in it, or a lifetime that never ends.
 - A token is taken only when a request can carry it: the bearer syntax of RFC 6750, and no longer
   than 4 KiB. It is reused for at most a day, whatever the endpoint says.
 - FCM's `401` refuses the token when it carries no reason `THIRD_PARTY_AUTH_ERROR`, which is its answer
-  for the Apple or the web push credentials. A refused token is forgotten and asked for again. When
+  for the Apple or the web push credentials. That exemption applies to a single response. A
+  separate refusal in the same batch can still invalidate the shared token. A refused token is
+  forgotten and asked for again. When
   the endpoint gives another one, the request that got the refusal goes once more with it: FCM
   reported not to have taken the first attempt, so a request is on the wire at most twice per call.
   When the endpoint gives the same token again, or none, the request is not repeated and the refusal
@@ -29,7 +31,8 @@ with a control character in it, or a lifetime that never ends.
   reply quoted whole is read as the text it is, in one pass for every token, so that only what holds
   one changes. A string that spells the token as it is written, with the letter of an escape, is not
   shown; `quotes_token` reads a success the same way, and `Debug` of a failure writes the message as
-  it is. A success that quotes the token is not
+  it is. A non-UTF-8 body is omitted from diagnostics. Parsed JSON keeps unaffected values and
+  retains all members when redacted names collide. A success that quotes the token is not
   patched: none of it is the result, the report holds an object that says so, and `is_withheld()` holds.
 - The words that call a token invalid, and the reason that says a device is not registered, are read
   from the reply as it arrived, before anything is left out of it.

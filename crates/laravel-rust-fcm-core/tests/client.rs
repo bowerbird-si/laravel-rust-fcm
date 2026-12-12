@@ -466,6 +466,48 @@ async fn a_token_fcm_refuses_is_forgotten_and_the_request_goes_once_more_with_th
 }
 
 #[tokio::test]
+async fn a_failed_refresh_reports_the_original_refusal_and_never_resends() {
+    let script = Script::new(vec![Reply::Response(HttpResponse::new(
+        401,
+        r#"{"error":{"message":"original refusal","status":"UNAUTHENTICATED"}}"#,
+    ))]);
+    let client = frozen_client(&script, Arc::new(Mutex::new(1_000_000)));
+    client.access_token().await.expect("the first token");
+    *script.token.lock().expect("the record is not poisoned") =
+        Some(Reply::Response(HttpResponse::new(503, "{}")));
+
+    let Error::Messaging(refusal) = client.send(&alert()).await.expect_err("the send was refused") else {
+        panic!("the original messaging failure is reported")
+    };
+    assert_eq!(refusal.kind(), SendErrorKind::AuthenticationError);
+    assert_eq!(refusal.message(), "original refusal");
+    assert_eq!(script.fcm_requests().len(), 1);
+    assert_eq!(script.token_requests(), 2);
+
+    assert!(matches!(
+        client.access_token().await,
+        Err(Error::TokenRequest { status: 503, .. })
+    ));
+    assert_eq!(
+        script.token_requests(),
+        3,
+        "the refused token is no longer cached"
+    );
+}
+
+#[test]
+fn a_non_utf8_failure_omits_the_body_but_keeps_phps_bytewise_classification() {
+    let reply = HttpResponse::new(
+        400,
+        b"invalid invoice for this token: synthetic-access-token\xff".as_slice(),
+    );
+    let failure = SendError::from_reply(400, &reply, 0);
+    assert_eq!(failure.message(), "the reply is not UTF-8");
+    assert_eq!(failure.errors(), &serde_json::json!([]));
+    assert!(failure.is_invalid_token());
+}
+
+#[tokio::test]
 async fn a_token_fcm_keeps_refusing_is_reported_and_the_next_send_asks_again() {
     let refused = || {
         Reply::Response(HttpResponse::new(
