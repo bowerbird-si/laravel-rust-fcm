@@ -253,7 +253,7 @@ The [configuration guide](https://github.com/bowerbird-si/laravel-rust-fcm/blob/
 <!-- /kit:compatibility -->
 
 <!-- kit:counts -->
-119 tests · 194 PHP fixtures · 4 fuzz targets (counted by `kit readme`)
+121 tests · 194 PHP fixtures · 4 fuzz targets (counted by `kit readme`)
 <!-- /kit:counts -->
 
 <!-- kit:related -->

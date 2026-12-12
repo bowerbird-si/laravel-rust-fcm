@@ -456,31 +456,153 @@ pub fn quotes_token(value: &Value, secrets: &[&str]) -> bool {
     }
 }
 
-/// Fallback redaction for non-JSON or malformed JSON text. Any valid JSON string literal inside
-/// the text is still checked after decoding so escaped tokens in truncated or malformed JSON
-/// replies are redacted rather than preserved verbatim.
+/// Fallback redaction for non-JSON or malformed JSON text. Scans the text once in linear time
+/// without relying on quote pairing, checking both the raw text and JSON-unescaped text so
+/// escaped tokens in malformed or truncated JSON replies are redacted and unclosed quotes
+/// cannot trigger quadratic rescanning.
 fn redact_malformed_text(text: &str, secrets: &[&str]) -> String {
-    let bytes = text.as_bytes();
-    let mut out = String::with_capacity(text.len());
-    let mut plain_start = 0;
-    let mut at = 0;
-    while at < bytes.len() {
-        if bytes[at] == b'"'
-            && let Some(end) = string_end(bytes, at)
-            && let Some(quiet) = quiet_string(&text[at..=end], secrets)
-        {
-            if quiet != text[at..=end] {
-                out.push_str(&redact_text(&text[plain_start..at], secrets));
-                out.push_str(&quiet);
-                plain_start = end + 1;
-            }
-            at = end + 1;
-            continue;
+    let replacement = marker(secrets);
+    let mut spans = Vec::new();
+    for secret in secrets.iter().filter(|secret| !secret.is_empty()) {
+        for (start, _) in text.match_indices(secret) {
+            spans.push((start, start + secret.len()));
         }
-        at += 1;
     }
-    out.push_str(&redact_text(&text[plain_start..], secrets));
-    redact_text(&out, secrets)
+    if text.contains('\\') {
+        let (decoded, raw_starts, raw_ends) = unescape_json_linear(text);
+        for secret in secrets.iter().filter(|secret| !secret.is_empty()) {
+            for (start, _) in decoded.match_indices(secret) {
+                let end = start + secret.len();
+                spans.push((raw_starts[start], raw_ends[end - 1]));
+            }
+        }
+    }
+    if spans.is_empty() {
+        return text.to_owned();
+    }
+    spans.sort_unstable();
+    let mut out = String::with_capacity(text.len());
+    let mut cursor = 0;
+    let mut merged: Option<(usize, usize)> = None;
+    for (start, end) in spans {
+        match merged {
+            Some((m_start, m_end)) if start <= m_end => {
+                merged = Some((m_start, m_end.max(end)));
+            }
+            Some((m_start, m_end)) => {
+                out.push_str(&text[cursor..m_start]);
+                out.push_str(replacement);
+                cursor = m_end;
+                merged = Some((start, end));
+            }
+            None => merged = Some((start, end)),
+        }
+    }
+    if let Some((m_start, m_end)) = merged {
+        out.push_str(&text[cursor..m_start]);
+        out.push_str(replacement);
+        cursor = m_end;
+    }
+    out.push_str(&text[cursor..]);
+    if contains_any_secret(&out, secrets) {
+        return replacement.to_owned();
+    }
+    out
+}
+
+fn contains_any_secret(text: &str, secrets: &[&str]) -> bool {
+    if secrets
+        .iter()
+        .any(|secret| !secret.is_empty() && text.contains(secret))
+    {
+        return true;
+    }
+    if text.contains('\\') {
+        let (decoded, _, _) = unescape_json_linear(text);
+        return secrets
+            .iter()
+            .any(|secret| !secret.is_empty() && decoded.contains(secret));
+    }
+    false
+}
+
+/// Linearly decode JSON escape sequences in `text` without pairing quotes, tracking the raw
+/// byte span `[raw_starts[i], raw_ends[i])` in `text` that produced each decoded byte `i`.
+fn unescape_json_linear(text: &str) -> (String, Vec<usize>, Vec<usize>) {
+    let bytes = text.as_bytes();
+    let mut decoded = String::with_capacity(text.len());
+    let mut raw_starts = Vec::with_capacity(text.len());
+    let mut raw_ends = Vec::with_capacity(text.len());
+    let mut push_mapped = |ch: char, start: usize, end: usize| {
+        let mut buf = [0u8; 4];
+        let encoded = ch.encode_utf8(&mut buf);
+        decoded.push_str(encoded);
+        for _ in 0..encoded.len() {
+            raw_starts.push(start);
+            raw_ends.push(end);
+        }
+    };
+
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'\\' && i + 1 < bytes.len() {
+            let escaped = match bytes[i + 1] {
+                b'"' => Some(('"', 2)),
+                b'\\' => Some(('\\', 2)),
+                b'/' => Some(('/', 2)),
+                b'b' => Some(('\u{0008}', 2)),
+                b'f' => Some(('\u{000c}', 2)),
+                b'n' => Some(('\n', 2)),
+                b'r' => Some(('\r', 2)),
+                b't' => Some(('\t', 2)),
+                b'u' => decode_unicode_escape(bytes, i),
+                _ => None,
+            };
+            if let Some((ch, consumed)) = escaped {
+                push_mapped(ch, i, i + consumed);
+                i += consumed;
+                continue;
+            }
+        }
+        let Some(ch) = text[i..].chars().next() else {
+            break;
+        };
+        let len = ch.len_utf8();
+        push_mapped(ch, i, i + len);
+        i += len;
+    }
+
+    (decoded, raw_starts, raw_ends)
+}
+
+fn decode_unicode_escape(bytes: &[u8], start: usize) -> Option<(char, usize)> {
+    let unit = parse_hex4(bytes.get(start + 2..start + 6)?)?;
+    if (0xD800..=0xDBFF).contains(&unit)
+        && bytes.get(start + 6..start + 8) == Some(b"\\u")
+        && let Some(low) = bytes.get(start + 8..start + 12).and_then(parse_hex4)
+        && (0xDC00..=0xDFFF).contains(&low)
+    {
+        let code = 0x10000 + ((u32::from(unit) - 0xD800) << 10) + (u32::from(low) - 0xDC00);
+        return char::from_u32(code).map(|ch| (ch, 12));
+    }
+    char::from_u32(u32::from(unit)).map(|ch| (ch, 6))
+}
+
+fn parse_hex4(digits: &[u8]) -> Option<u16> {
+    if digits.len() != 4 {
+        return None;
+    }
+    let mut value: u16 = 0;
+    for &byte in digits {
+        let nibble = match byte {
+            b'0'..=b'9' => u16::from(byte - b'0'),
+            b'a'..=b'f' => u16::from(byte - b'a' + 10),
+            b'A'..=b'F' => u16::from(byte - b'A' + 10),
+            _ => return None,
+        };
+        value = (value << 4) | nibble;
+    }
+    Some(value)
 }
 
 /// A JSON text with every secret taken out, or `None` when the text is not JSON. A string is read as
@@ -1188,5 +1310,41 @@ mod tests {
         assert!(!failure.message().contains(r"\u0073ecret-bearer-token"));
         assert!(failure.message().contains("[not shown]"));
         assert!(failure.message().contains("trailing garbage"));
+    }
+
+    #[test]
+    fn malformed_quoting_does_not_hide_escaped_tokens() {
+        let token = "secret-bearer-token";
+        let mut failure = SendError::new(
+            SendErrorKind::MessagingError,
+            r#"{"error": "unterminated, "token":"\u0073ecret-bearer-token"}"#,
+        );
+
+        failure.without(&[token]);
+
+        assert!(!failure.message().contains(token));
+        assert!(!failure.message().contains(r"\u0073ecret-bearer-token"));
+        assert_eq!(
+            failure.message(),
+            r#"{"error": "unterminated, "token":"[not shown]"}"#
+        );
+    }
+
+    #[test]
+    fn unclosed_quote_with_many_escaped_quotes_stays_linear() {
+        let mut body = String::with_capacity(64 * 1024);
+        body.push('"');
+        for _ in 0..30_000 {
+            body.push_str(r#"\""#);
+        }
+        body.push_str(r#"\u0073ecret-bearer-token"#);
+        assert!(body.len() <= 64 * 1024);
+
+        let mut failure = SendError::new(SendErrorKind::MessagingError, body);
+        failure.without(&["secret-bearer-token"]);
+
+        assert!(!failure.message().contains("secret-bearer-token"));
+        assert!(!failure.message().contains(r"\u0073ecret-bearer-token"));
+        assert!(failure.message().ends_with("[not shown]"));
     }
 }
