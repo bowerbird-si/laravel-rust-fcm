@@ -462,10 +462,13 @@ pub fn quotes_token(value: &Value, secrets: &[&str]) -> bool {
 /// cannot trigger quadratic rescanning.
 fn redact_malformed_text(text: &str, secrets: &[&str]) -> String {
     let replacement = marker(secrets);
-    let mut spans = Vec::new();
+    let mut max_end = vec![0usize; text.len()];
+    let mut matched = false;
     for secret in secrets.iter().filter(|secret| !secret.is_empty()) {
         for (start, _) in text.match_indices(secret) {
-            spans.push((start, start + secret.len()));
+            let end = start + secret.len();
+            max_end[start] = max_end[start].max(end);
+            matched = true;
         }
     }
     if text.contains('\\') {
@@ -473,35 +476,34 @@ fn redact_malformed_text(text: &str, secrets: &[&str]) -> String {
         for secret in secrets.iter().filter(|secret| !secret.is_empty()) {
             for (start, _) in decoded.match_indices(secret) {
                 let end = start + secret.len();
-                spans.push((raw_starts[start], raw_ends[end - 1]));
+                let raw_start = raw_starts[start];
+                let raw_end = raw_ends[end - 1];
+                max_end[raw_start] = max_end[raw_start].max(raw_end);
+                matched = true;
             }
         }
     }
-    if spans.is_empty() {
+    if !matched {
         return text.to_owned();
     }
-    spans.sort_unstable();
     let mut out = String::with_capacity(text.len());
     let mut cursor = 0;
-    let mut merged: Option<(usize, usize)> = None;
-    for (start, end) in spans {
-        match merged {
-            Some((m_start, m_end)) if start <= m_end => {
-                merged = Some((m_start, m_end.max(end)));
-            }
-            Some((m_start, m_end)) => {
-                out.push_str(&text[cursor..m_start]);
-                out.push_str(replacement);
-                cursor = m_end;
-                merged = Some((start, end));
-            }
-            None => merged = Some((start, end)),
+    let mut at = 0;
+    while at < text.len() {
+        let mut end = max_end[at];
+        if end == 0 {
+            at += 1;
+            continue;
         }
-    }
-    if let Some((m_start, m_end)) = merged {
-        out.push_str(&text[cursor..m_start]);
+        let mut scan = at + 1;
+        while scan <= end && scan < text.len() {
+            end = end.max(max_end[scan]);
+            scan += 1;
+        }
+        out.push_str(&text[cursor..at]);
         out.push_str(replacement);
-        cursor = m_end;
+        cursor = end;
+        at = end;
     }
     out.push_str(&text[cursor..]);
     if contains_any_secret(&out, secrets) {
@@ -1346,5 +1348,22 @@ mod tests {
         assert!(!failure.message().contains("secret-bearer-token"));
         assert!(!failure.message().contains(r"\u0073ecret-bearer-token"));
         assert!(failure.message().ends_with("[not shown]"));
+    }
+
+    #[test]
+    fn malformed_text_with_many_overlapping_matches_stays_linear() {
+        let mut body = String::with_capacity(64 * 1024);
+        body.push_str(r#"{"bad":"#);
+        for _ in 0..6_000 {
+            body.push_str(r#"\u0073a "#);
+        }
+        assert!(body.len() <= 64 * 1024);
+
+        let mut failure = SendError::new(SendErrorKind::MessagingError, body);
+        failure.without(&["sa", "a"]);
+
+        assert!(!failure.message().contains("sa"));
+        assert!(!failure.message().contains('a'));
+        assert!(!failure.message().contains(r"\u0073"));
     }
 }
