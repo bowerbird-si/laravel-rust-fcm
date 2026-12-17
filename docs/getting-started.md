@@ -4,7 +4,7 @@ This page adds laravel-rust-fcm to a Laravel for Rust application and sends a fi
 
 ## What you need
 
-- A Laravel for Rust application on `laravel-rust` 0.3.
+- A Laravel for Rust application on `laravel-rust` 0.4.
 - A Firebase project with its device registrations, and a service-account key file of that project: a JSON file Google gives you in the console. The package reads the key, and nothing else of the project.
 - A way to store each user's device token. The app on the device gets one from Firebase and sends it to you; the package only sends to the tokens a notifiable gives.
 
@@ -12,7 +12,7 @@ This page adds laravel-rust-fcm to a Laravel for Rust application and sends a fi
 
 ```toml
 [dependencies]
-laravel-rust-fcm = "0.1"
+laravel-rust-fcm = "0.2"
 ```
 
 Programs that need no framework can use `laravel-rust-fcm-core` alone; see [Messages](messages.md#without-a-framework).
