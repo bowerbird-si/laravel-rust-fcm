@@ -12,7 +12,7 @@ It comes in two crates. `laravel-rust-fcm-core` builds a message and sends it to
 
 ```toml
 [dependencies]
-laravel-rust-fcm = "0.3"
+laravel-rust-fcm = "0.4"
 serde_json = "1"
 ```
 
@@ -248,7 +248,7 @@ The [configuration guide](https://github.com/bowerbird-si/laravel-rust-fcm/blob/
 <!-- kit:compatibility -->
 | Crate | Framework | Lowest supported | Latest tested | MSRV |
 | --- | --- | --- | --- | --- |
-| `laravel-rust-fcm` | `laravel-rust` 0.5 | 0.5.0 | 0.5.0 | 1.99 |
+| `laravel-rust-fcm` | `laravel-rust` 0.7 | 0.7.0 | 0.7.0 | 1.99 |
 | `laravel-rust-fcm-core` | none | — | — | 1.99 |
 <!-- /kit:compatibility -->
 
